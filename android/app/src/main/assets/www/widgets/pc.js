@@ -2975,7 +2975,7 @@ W.quotaring = {
       : [idx1, parseQuotaLimit(o.limit2), layoutOpt === 'dual' ? null : parseQuotaLimit(o.limit3)].filter((v) => v != null);
     const st = Q_STYLE[baseProviderId(prov)] || { color: '#94a3b8', logo: '●' };
     const paint = () => {
-      const white = document.body.dataset.theme === 'white';
+      const white = document.body.dataset.theme === 'white' || document.body.dataset.theme === 'fluent';
       const base = white ? st.light || 'var(--muted)' : st.color;
       box.style.setProperty('--q', base);
       box.style.setProperty('--q2', innerTone(base, white));

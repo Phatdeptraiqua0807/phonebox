@@ -1379,8 +1379,10 @@ public sealed partial class AdbReverse(ConfigStore cfg, ILogger<AdbReverse> log,
         var keepTracker = true;
 
         // Restore every attached phone that is no longer in standby.
-        // Use _all, not devices: devices has the selected-phone filter.
-        foreach (var d in _all.Where(d => OriginalKey(d) is not null && !StandbyOn(d)))
+        // Use _all, not devices: devices has the selected-phone filter, but never restore via a duplicate transport
+        // (e.g. mDNS beside IP:port, or Wi-Fi beside USB) of a phone whose active transport is in standby.
+        var standbyIds = devices.Where(StandbyOn).Select(StableIdOf).ToHashSet(StringComparer.Ordinal);
+        foreach (var d in _all.Where(d => OriginalKey(d) is not null && !StandbyOn(d) && !standbyIds.Contains(StableIdOf(d))))
             if (!await RestoreStayOn(adb, d, ct)) keepTracker = false;
         if (!await StopUsbReconnectAsync(adb, devices, ct)) keepTracker = false;
 

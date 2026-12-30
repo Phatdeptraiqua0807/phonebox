@@ -507,4 +507,64 @@ public sealed class WindowsSessionTests : IDisposable
         Assert.Equal(2, t.Calls().Count(c => c.EndsWith("KEYCODE_SLEEP")));
         Assert.DoesNotContain(t.Calls(), c => c.Contains("am start"));
     }
+
+    // ---- display power off and on (GUID_CONSOLE_DISPLAY_STATE)
+
+    [Fact]
+    public async Task DisplayOffSleepsTheChosenPhoneAndDisplayOnWakesIt()
+    {
+        var rig = new Rig();
+        await rig.Send(SessionSignal.DisplayOff);
+        Assert.Equal(["sleep:P1"], rig.Phones.Calls);
+        Assert.Equal(["P1"], rig.Policy.Slept);
+        Assert.True(rig.Policy.HoldsPanelDark);
+
+        await rig.Send(SessionSignal.DisplayOn);
+        Assert.Equal(["sleep:P1", "wake:P1"], rig.Phones.Calls);
+        Assert.Empty(rig.Policy.Slept);
+        Assert.False(rig.Policy.HoldsPanelDark);
+    }
+
+    [Fact]
+    public async Task DisplayOnWaitsForUnlockWhenSessionIsAlsoLocked()
+    {
+        var rig = new Rig();
+        await rig.Send(SessionSignal.Lock);
+        await rig.Send(SessionSignal.DisplayOff);
+        await rig.Send(SessionSignal.DisplayOn); // lock screen lights up; user hasn't signed in yet
+        Assert.DoesNotContain("wake:P1", rig.Phones.Calls);
+        Assert.True(rig.Policy.HoldsPanelDark);
+
+        await rig.Send(SessionSignal.Unlock);
+        Assert.Equal("wake:P1", rig.Phones.Calls[^1]);
+        Assert.Empty(rig.Policy.Slept);
+        Assert.False(rig.Policy.HoldsPanelDark);
+    }
+
+    [Fact]
+    public async Task APhoneConnectingWhileDisplayIsOffIsHeldDarkAndWokenOnDisplayOn()
+    {
+        var rig = new Rig();
+        await rig.Send(SessionSignal.DisplayOff);
+        rig.Phones.Calls.Clear();
+        rig.Phones.Chosen = ["P1", "P2"];
+        await rig.Policy.PhoneConnectedAsync("P2");
+        Assert.Equal(["sleep:P2"], rig.Phones.Calls);
+
+        await rig.Send(SessionSignal.DisplayOn);
+        Assert.Contains("wake:P1,P2", rig.Phones.Calls);
+    }
+
+    [Fact]
+    public void DisplayStateTransitionParserIgnoresInitialAndDimAndFiresOnOffOnEdges()
+    {
+        int? state = null;
+        Assert.Null(WindowsSessionState.ParseDisplayStateTransition(ref state, 1)); // initial ON
+        Assert.Null(WindowsSessionState.ParseDisplayStateTransition(ref state, 2)); // dimmed
+        Assert.Null(WindowsSessionState.ParseDisplayStateTransition(ref state, 1)); // back from dimmed: no wake edge
+        Assert.Equal(SessionSignal.DisplayOff, WindowsSessionState.ParseDisplayStateTransition(ref state, 0));
+        Assert.Null(WindowsSessionState.ParseDisplayStateTransition(ref state, 0)); // duplicate OFF
+        Assert.Equal(SessionSignal.DisplayOn, WindowsSessionState.ParseDisplayStateTransition(ref state, 1));
+        Assert.Null(WindowsSessionState.ParseDisplayStateTransition(ref state, 1)); // duplicate ON
+    }
 }

@@ -126,6 +126,8 @@ builder.Services.AddSingleton(_ => new OutputIcons(Path.Combine(configDir, "icon
 builder.Services.AddSingleton(_ => new SoundUploads(Path.Combine(configDir, "sounds")));
 builder.Services.AddSingleton(_ => new VoiceClips());
 builder.Services.AddSingleton(_ => new WallpaperStore(configDir));
+builder.Services.AddSingleton<DepthWallpaperStore>();
+builder.Services.AddSingleton<RunningAppsService>();
 builder.Services.AddSingleton(_ => new FontStore(configDir));
 // installed plugins (#40, stage 1): <config dir>/plugins, approvals in config.json; a bad folder never stops the agent
 builder.Services.AddSingleton(sp => new PluginStore(configDir, sp.GetRequiredService<ConfigStore>(), sp.GetRequiredService<ILogger<PluginStore>>()));
@@ -146,12 +148,26 @@ builder.Services.AddSingleton(sp => new MicrosoftTodo(configPath + ".todo-read",
         { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 4 * 1024 * 1024 }, TimeProvider.System));
 builder.Services.AddSingleton<PlexControl>();
 builder.Services.AddSingleton<JellyfinMonitor>();
-builder.Services.AddSingleton<KodiMonitor>();
-builder.Services.AddHostedService(sp => sp.GetRequiredService<KodiMonitor>());
-AddMonitor<SonosMonitor>(builder.Services);
+AddLazyMonitor<KodiMonitor>(builder.Services, c => c.Kodi.Enabled);
+AddLazyMonitor<SonosMonitor>(builder.Services, c => c.Sonos.Enabled);
 builder.Services.AddSingleton<FreeboxMonitor>();
 builder.Services.AddSingleton<ControlDeck>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ControlDeck>());
+builder.Services.AddSingleton<PhoneMediaHub>(sp =>
+{
+    var hub = new PhoneMediaHub(sp.GetRequiredService<ILogger<PhoneMediaHub>>());
+    var adbRev = sp.GetRequiredService<AdbReverse>();
+    // Physical USB serials do not contain ':' (Wi-Fi ADB serials are ip:port).
+    hub.UsbHintProvider = () => adbRev.DeviceList.Any(s => !s.Contains(':'));
+    return hub;
+});
+#if WINDOWS
+builder.Services.AddSingleton<Win11VirtualCamHost>();
+#endif
+builder.Services.AddSingleton<PhoneWebcam>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<PhoneWebcam>());
+builder.Services.AddSingleton<ScreenCastService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<ScreenCastService>());
 builder.Services.AddSingleton<PushStore>();
 builder.Services.AddSingleton<StockService>();
 // Phone bridge (macOS only): clipboard sharing with the paired phone. Every switch is off until Settings turns it on.
@@ -197,23 +213,23 @@ builder.Services.AddSingleton<Numpad>();
 builder.Services.AddSingleton<Dictation>();
 builder.Services.AddSingleton<SpectrumAnalyzer>();
 AddMonitor<SystemMonitor>(builder.Services);
-AddMonitor<RtssMonitor>(builder.Services);
+AddLazyMonitor<RtssMonitor>(builder.Services, RtssMonitor.WidgetShown);
 AddMonitor<MediaMonitor>(builder.Services);
 AddMonitor<QuotaMonitor>(builder.Services);
-AddMonitor<LlamaSwapMonitor>(builder.Services);
-AddMonitor<BasaltMonitor>(builder.Services);
+AddLazyMonitor<LlamaSwapMonitor>(builder.Services, c => !string.IsNullOrWhiteSpace(c.LlamaSwap.Url));
+AddLazyMonitor<BasaltMonitor>(builder.Services, c => !string.IsNullOrWhiteSpace(c.Basalt.Url));
 AddMonitor<ProcessMonitor>(builder.Services);
 AddMonitor<SessionMonitor>(builder.Services);
-AddMonitor<OpenCodeApprovals>(builder.Services);
-AddMonitor<VibeApprovals>(builder.Services);
-AddMonitor<FeedMonitor>(builder.Services);
+AddLazyMonitor<OpenCodeApprovals>(builder.Services, c => c.OpenCode.PhoneApprovals);
+AddLazyMonitor<VibeApprovals>(builder.Services, c => c.Vibe.PhoneApprovals);
+AddLazyMonitor<FeedMonitor>(builder.Services, c => c.Feeds.Count > 0);
 builder.Services.AddSingleton<PhotoFrame>();
 builder.Services.AddSingleton<CameraFeeds>();
 builder.Services.AddSingleton<ScreenVideo>();
 builder.Services.AddSingleton<GitHubHosts>();
-AddMonitor<GitHubMonitor>(builder.Services);
+AddLazyMonitor<GitHubMonitor>(builder.Services, c => c.Widgets(enabledPagesOnly: true).Any(w => w.Type == "github"));
 AddMonitor<PingMonitor>(builder.Services);
-AddMonitor<ClipboardHistory>(builder.Services);
+AddLazyMonitor<ClipboardHistory>(builder.Services, c => c.Widgets(enabledPagesOnly: true).Any(w => w.Type == "clipboard"));
 builder.Services.AddSingleton<AdbAutoConnect>();
 builder.Services.AddSingleton<WifiAdbQr>();
 // which phones on the USB cable the agent may set up (Settings › Phone connection › Trust)
@@ -222,46 +238,55 @@ AddMonitor<AdbReverse>(builder.Services);
 AddMonitor<SessionLockMonitor>(builder.Services);
 AddMonitor<UpdateService>(builder.Services);
 AddMonitor<PrivacyMonitor>(builder.Services);
-AddMonitor<CalendarMonitor>(builder.Services);
-AddMonitor<DockerMonitor>(builder.Services);
-AddMonitor<ObsMonitor>(builder.Services);
+AddLazyMonitor<CalendarMonitor>(builder.Services, c => c.Calendars.Count > 0);
+AddLazyMonitor<DockerMonitor>(builder.Services, c => c.Widgets(enabledPagesOnly: true).Any(w => w.Type == "docker"));
+AddLazyMonitor<ObsMonitor>(builder.Services, c => c.Obs.Enabled);
 builder.Services.AddSingleton<ComputerState>();
-AddMonitor<DiscordMonitor>(builder.Services);
-AddMonitor<SteamMonitor>(builder.Services);
-AddMonitor<SlackMonitor>(builder.Services);
-AddMonitor<MqttConnection>(builder.Services);
-AddMonitor<KlipperMonitor>(builder.Services);
-AddMonitor<LightsMonitor>(builder.Services);
-AddMonitor<HueMonitor>(builder.Services);
-AddMonitor<OpenRgbMonitor>(builder.Services);
-AddMonitor<GitHubStars>(builder.Services);
-AddMonitor<BambuMonitor>(builder.Services);
+AddLazyMonitor<DiscordMonitor>(builder.Services, c => c.Discord.Enabled);
+AddLazyMonitor<SteamMonitor>(builder.Services, c => c.Steam.Enabled);
+AddLazyMonitor<SlackMonitor>(builder.Services, c => c.Slack.Enabled);
+AddLazyMonitor<MqttConnection>(builder.Services, c => c.Mqtt.Enabled);
+AddLazyMonitor<KlipperMonitor>(builder.Services, c => c.Klipper.Enabled);
+AddLazyMonitor<LightsMonitor>(builder.Services, c => c.Lights.Enabled);
+AddLazyMonitor<HueMonitor>(builder.Services, c => c.Lights.Enabled);
+AddLazyMonitor<OpenRgbMonitor>(builder.Services, c => c.Lights.Enabled && c.Lights.OpenRgb.Enabled);
+AddLazyMonitor<GitHubStars>(builder.Services, c => c.Widgets(enabledPagesOnly: true).Any(w => w.Type == "github-stars"));
+AddLazyMonitor<BambuMonitor>(builder.Services, c => c.Bambu.Enabled);
 builder.Services.AddSingleton<BambuCamera>();
-AddMonitor<OctoPrintMonitor>(builder.Services);
-AddMonitor<TrueNasMonitor>(builder.Services);
-AddMonitor<UnraidMonitor>(builder.Services);
-AddMonitor<ProxmoxMonitor>(builder.Services);
-AddMonitor<WebsiteMonitor>(builder.Services);
-AddMonitor<TrelloMonitor>(builder.Services);
-AddMonitor<GitHubTaskLists>(builder.Services);
-AddMonitor<GiteaMonitor>(builder.Services);
-AddMonitor<JiraMonitor>(builder.Services);
-AddMonitor<LinearMonitor>(builder.Services);
-AddMonitor<MailMonitor>(builder.Services);
-AddMonitor<ComputerTime>(builder.Services);
+AddLazyMonitor<OctoPrintMonitor>(builder.Services, c => c.OctoPrint.Enabled);
+AddLazyMonitor<TrueNasMonitor>(builder.Services, c => c.TrueNas.Enabled);
+AddLazyMonitor<UnraidMonitor>(builder.Services, c => c.TrueNas.Enabled);
+AddLazyMonitor<ProxmoxMonitor>(builder.Services, c => c.TrueNas.Enabled);
+AddLazyMonitor<WebsiteMonitor>(builder.Services, c => c.Websites.Enabled);
+AddLazyMonitor<TrelloMonitor>(builder.Services, c => c.Trello.Enabled);
+AddLazyMonitor<GitHubTaskLists>(builder.Services, c => c.Widgets(enabledPagesOnly: true).Any(w => w.Type == "task-lists"));
+AddLazyMonitor<GiteaMonitor>(builder.Services, c => c.Gitea.Enabled);
+AddLazyMonitor<JiraMonitor>(builder.Services, c => c.Jira.Enabled);
+AddLazyMonitor<LinearMonitor>(builder.Services, c => c.Linear.Enabled);
+AddLazyMonitor<MailMonitor>(builder.Services, c => c.Mail.Enabled);
+AddLazyMonitor<ComputerTime>(builder.Services, c => c.ComputerTime.Enabled);
 builder.Services.AddSingleton<SteamLibrary>();
 // covers from the Steam store for the games found outside Steam: asked only while a widget's option is on (checked per request)
 builder.Services.AddSingleton(sp => new GameCovers(sp.GetRequiredService<ILogger<GameCovers>>(),
     wanted: () => GameCovers.WantedBy(sp.GetRequiredService<ConfigStore>().Get())));
 builder.Services.AddSingleton<OtherGames>();
 builder.Services.AddSingleton(sp => new LyricsService(sp.GetRequiredService<ConfigStore>(), sp.GetRequiredService<ILogger<LyricsService>>()));
-AddMonitor<BatteryMonitor>(builder.Services);
+AddLazyMonitor<BatteryMonitor>(builder.Services, c =>
+    c.Batteries.Corsair || c.Batteries.Sonix || c.Batteries.Vgn || c.Batteries.Logitech
+    || c.Batteries.SteelSeries || c.Batteries.LinuxReceivers
+    || c.Widgets(enabledPagesOnly: true).Any(w => w.Type == "batteries"));
 AddMonitor<RuleEngine>(builder.Services);
 AddMonitor<RuleScreenOff>(builder.Services);
-AddMonitor<ChargeGuard>(builder.Services);
+AddLazyMonitor<ChargeGuard>(builder.Services, c => c.Charge.Enabled || c.Charge.Reminders);
+// Single coordinator that hot-wakes any lazy monitor above when enabled in Settings and stops it when disabled.
+builder.Services.AddSingleton<LazyMonitorHost>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<LazyMonitorHost>());
 // the phone's microphone into a virtual cable (off by default)
 AddMonitor<PhoneMic>(builder.Services);
 builder.Services.AddHostedService<Tray>();
+#if WINDOWS
+builder.Services.AddHostedService<PcQuestionPopup>();
+#endif
 // #1008: names a background service that failed and stopped the host, for the exit code below
 builder.Services.AddSingleton(sp => new HostFailure(() => sp.GetServices<IHostedService>(), sp.GetRequiredService<ILogger<HostFailure>>()));
 builder.Services.AddHostedService(sp => sp.GetRequiredService<HostFailure>());
@@ -276,9 +301,21 @@ if (UsbTrust.Migrate(configStore, configExisted, configRanBefore, usb.KnownSeria
         app.Services.GetRequiredService<ILogger<UsbTrust>>()))
     app.Services.GetRequiredService<UsbTrust>().StartGrace();
 
-// Now playing shows a Kodi (#1278) and a Sonos speaker (#2555) on the local network too
-var (kodiPlayer, sonosPlayer) = (app.Services.GetRequiredService<KodiMonitor>(), app.Services.GetRequiredService<SonosMonitor>());
-app.Services.GetRequiredService<ControlDeck>().OtherPlayer = () => ControlDeck.FirstPlaying(kodiPlayer.Peek(), sonosPlayer.Peek());
+// Now playing shows a Kodi (#1278) and a Sonos speaker (#2555) on the local network too (resolved lazily only when enabled)
+app.Services.GetRequiredService<ControlDeck>().OtherPlayer = () =>
+{
+    var c = configStore.Get();
+    var kodiSnap = c.Kodi.Enabled ? app.Services.GetRequiredService<KodiMonitor>().Peek() : null;
+    var sonosSnap = c.Sonos.Enabled ? app.Services.GetRequiredService<SonosMonitor>().Peek() : null;
+    return ControlDeck.FirstPlaying(kodiSnap, sonosSnap);
+};
+// Idle GC + Working Set trimmer: never runs while PhoneWebcam or PhoneMic is actively streaming.
+{
+    var trimWebcam = app.Services.GetRequiredService<PhoneWebcam>();
+    var trimMic = app.Services.GetRequiredService<PhoneMic>();
+    MemoryTrimmer.Start(() => trimWebcam.Enabled || trimMic.State == "live");
+    app.Lifetime.ApplicationStopping.Register(MemoryTrimmer.Stop);
+}
 // Spectrum bars in Now playing mode follow the shown player's own sound (ControlDeck maps it to its processes or, on Linux, its streams)
 {
     var spectrumDeck = app.Services.GetRequiredService<ControlDeck>();
@@ -342,6 +379,42 @@ app.MapPost("/api/controls/command/{kind}", async (string kind, string? id, stri
     Results.Json(await deck.Act(kind, id, op, value, muted, lease, ct, output, widget,
         req.Headers["X-PhoneBox-Device"].ToString())));
 app.MapPost("/api/controls/capture", (ControlDeck deck) => Results.Json(deck.CaptureProfile()));
+app.MapGet("/api/controls/running-apps", (RunningAppsService runningApps, ProcessMonitor procs) =>
+    Results.Json(runningApps.Snapshot(procs)));
+app.MapGet("/api/controls/running-apps/icon", (string? id, RunningAppsService runningApps, ProcessMonitor procs, HttpResponse res) =>
+{
+    if (runningApps.Icon(id, procs) is not { Length: > 0 } png) return Results.NotFound();
+    res.Headers.CacheControl = "private, max-age=3600";
+    res.Headers.XContentTypeOptions = "nosniff";
+    return Results.File(png, "image/png");
+});
+app.MapPost("/api/controls/running-apps/focus", (string? id, RunningAppsService runningApps) =>
+    runningApps.Focus(id) ? Results.Ok(new { ok = true }) : Results.NotFound(new { ok = false }));
+app.MapPost("/api/controls/running-apps/toggle-desktop", (RunningAppsService runningApps) =>
+{
+    var (hidden, count) = runningApps.ToggleDesktopExceptRainmeter();
+    return Results.Ok(new { ok = true, hidden, count });
+});
+app.MapPost("/api/controls/running-apps/hotkey", (string? action) =>
+{
+    var spec = action?.ToLowerInvariant() switch
+    {
+        "start" => "win",
+        "search" => "alt+space",
+        "win-home" => "win+home",
+        _ => null,
+    };
+    if (spec is null) return Results.BadRequest(new { ok = false, error = "Unknown taskbar hotkey action" });
+    try
+    {
+        KeySender.SendKeys(spec);
+        return Results.Ok(new { ok = true, action = action!.ToLowerInvariant() });
+    }
+    catch (Exception ex)
+    {
+        return Results.Json(new { ok = false, error = ex.Message }, statusCode: 500);
+    }
+});
 app.MapGet("/api/controls/task-output/{id}", (string id, ControlDeck deck) => Results.Text(deck.TaskOutput(id), "text/plain"));
 app.MapGet("/api/controls/radio-logo", async (string? id, ControlDeck deck, HttpContext ctx, CancellationToken ct) =>
 {
@@ -508,6 +581,18 @@ app.Map("/api/trackpad", (HttpContext ctx, IHostApplicationLifetime life) =>
         ctx.Request.Headers["X-PhoneBox-Device"].ToString());
     bool StillAuthorized() => port == Port || gate.PhoneAllowed(port, https, method, path, origin, auth, deviceId);
     return TrackpadHandler.HandleEndpoint(ctx, StillAuthorized, life.ApplicationStopping, RouteOf(ctx.Request));
+});
+
+// Unified low-latency native WebSocket channel for phone camera (H.264) & microphone (Opus) over USB or Wi-Fi LAN.
+app.Map("/api/media/stream", async (HttpContext ctx, PhoneMediaHub hub, IHostApplicationLifetime life) =>
+{
+    var hdrRoute = ctx.Request.Headers["X-PhoneBox-Media-Route"].ToString();
+    var route = (ctx.Connection.LocalPort == usb.Port && string.Equals(hdrRoute, "usb", StringComparison.OrdinalIgnoreCase))
+        ? "usb"
+        : (ctx.Connection.LocalPort == Port ? "local" : "wifi");
+    var deviceId = ctx.Request.Headers["X-PhoneBox-Device"].ToString();
+    using var linked = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted, life.ApplicationStopping);
+    await hub.HandleWebSocketAsync(ctx, route, deviceId, linked.Token);
 });
 
 app.MapGet("/api/controls/listen", async (HttpRequest req, HttpResponse response, string? widget, ControlDeck deck, CancellationToken ct) =>
@@ -773,6 +858,7 @@ app.MapPut("/api/settings", async (HttpRequest req, ConfigStore cfg, ControlDeck
     deck.ReconcileRadios(waitForGate: true);
     icons.Cleanup(() => cfg.Get().Shortcuts.Select(s => s.Id)); // drop uploads for shortcuts that got deleted
     ShortcutIcons.ClearHasIconCache();
+    app.Services.GetRequiredService<LazyMonitorHost>().NotifyConfigChanged();
     log.LogInformation("settings saved");
     return Results.Ok(new { version = savedVersion.ToString(CultureInfo.InvariantCulture) });
 });
@@ -936,7 +1022,12 @@ app.MapGet("/api/phone-mic", (PhoneMic mic) => Results.Json(new { mic = mic.Snap
 app.MapPost("/api/phone-mic/mute", (bool? muted, PhoneMic mic) =>
 {
     if (muted is null) mic.Toggle(); else mic.SetMuted(muted.Value);
-    return Results.Json(new { muted = mic.Muted });
+    return Results.Json(new { muted = mic.Muted, mic = mic.Snapshot() });
+});
+app.MapPost("/api/phone-mic/noise-suppression", (bool? on, PhoneMic mic) =>
+{
+    var enabled = mic.SetNoiseSuppression(on);
+    return Results.Json(new { noiseSuppression = enabled, denoiserAvailable = mic.DenoiserAvailable, mic = mic.Snapshot() });
 });
 // Set up: the only way the mic starts (the user presses it in the settings page; local port only).
 app.MapPost("/api/phone-mic/setup", async (ConfigStore cfg, CancellationToken ct) =>
@@ -952,6 +1043,62 @@ app.MapPost("/api/phone-mic/setup", async (ConfigStore cfg, CancellationToken ct
     return Results.Json(r);
 });
 app.MapPost("/api/phone/open", async (AdbReverse adb) => { await adb.OpenPanelAsync(); return Results.Ok(); });
+
+// Phone webcam (Native Camera2 H.264 -> GPU MF decode -> Win11 Native Virtual Camera / OBS fallback)
+app.MapGet("/api/phone-webcam", (PhoneWebcam cam) => Results.Json(cam.Snapshot()));
+app.MapPost("/api/phone-webcam/toggle", (bool? on, string? facing, HttpContext ctx, PhoneWebcam cam, ILogger<PhoneWebcam> log) =>
+{
+    log.LogInformation("phone webcam: toggle on={On} from {Ip} ua={Ua} referer={Ref}", on?.ToString() ?? "flip",
+        ctx.Connection.RemoteIpAddress, ctx.Request.Headers.UserAgent.ToString(), ctx.Request.Headers.Referer.ToString());
+    return Results.Json(cam.SetEnabled(on, facing));
+});
+app.MapPost("/api/phone-webcam/facing", (string? facing, PhoneWebcam cam) => Results.Json(cam.SetFacing(facing)));
+app.MapPost("/api/phone-webcam/viewfinder", (bool? on, PhoneWebcam cam) => Results.Json(cam.SetViewfinder(on)));
+app.MapPost("/api/phone-webcam/quality", (string? mode, PhoneWebcam cam) => Results.Json(cam.SetQuality(mode)));
+app.MapGet("/api/media/status", (PhoneMediaHub hub, PhoneMic mic, PhoneWebcam cam) => Results.Json(new
+{
+    hub = hub.Snapshot(),
+    mic = mic.Snapshot(),
+    webcam = cam.Snapshot(),
+}));
+// Local-only: runs elevated setup-phone-media-drivers.ps1 to register Win11 PhoneBox Camera COM DLL (+ optional VB-CABLE).
+app.MapPost("/api/media/setup-drivers", (bool? installVbCable) =>
+{
+    if (!OperatingSystem.IsWindows()) return Results.Json(new { ok = false, message = "Windows 11 only" });
+    var script = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "scripts", "setup-phone-media-drivers.ps1"));
+    if (!File.Exists(script)) script = @"D:\apps\phonebox\scripts\setup-phone-media-drivers.ps1";
+    if (!File.Exists(script)) return Results.Json(new { ok = false, message = "setup-phone-media-drivers.ps1 not found" });
+    try
+    {
+        var args = $"-NoProfile -ExecutionPolicy Bypass -File \"{script}\"" + (installVbCable == true ? " -InstallVbCable" : "");
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("powershell.exe", args)
+        {
+            UseShellExecute = true,
+            Verb = "runas",
+        });
+        return Results.Json(new { ok = true, message = "Launched elevated driver setup (approve UAC prompt)." });
+    }
+    catch (Exception ex)
+    {
+        return Results.Json(new { ok = false, message = ex.Message });
+    }
+});
+
+// Screen cast (Sunshine on PC <-> Moonlight/Artemis on Android)
+app.MapGet("/api/screen-cast", (ScreenCastService cast) => Results.Json(cast.Snapshot()));
+app.MapPost("/api/screen-cast/toggle", async (bool? on, ScreenCastService cast, CancellationToken ct) =>
+    Results.Json(await cast.ToggleAsync(on, ct)));
+app.MapGet("/api/phone-webcam/frame", (long? seq, PhoneWebcam cam, HttpResponse res) =>
+{
+    var (status, jpeg, curSeq, source) = cam.GetPreviewFrame(seq);
+    res.Headers.CacheControl = "no-store";
+    res.Headers.XContentTypeOptions = "nosniff";
+    res.Headers["X-PhoneBox-Cam-Seq"] = curSeq.ToString(CultureInfo.InvariantCulture);
+    res.Headers["X-PhoneBox-Cam-Source"] = source;
+    if (status == 204) return Results.StatusCode(StatusCodes.Status204NoContent);
+    if (status != 200 || jpeg is null) return Results.NotFound();
+    return Results.File(jpeg, "image/jpeg");
+});
 
 // Widget types and page templates for the settings page's layout editor.
 // Plugins (#40, stage 1; docs/PLUGINS-DESIGN.md): /api/plugins/* is managed from the settings page only. None of it is in
@@ -1066,10 +1213,13 @@ object State(IServiceProvider sp, long? ev, bool includeAndroid = true, string? 
         rules = sp.GetRequiredService<RuleEngine>().Active(),
         rulesPaused = sp.GetRequiredService<RuleEngine>().PausedUntil(),
         privacy = sp.GetRequiredService<PrivacyMonitor>().Snapshot(),
-        obs = sp.GetRequiredService<ObsMonitor>().Snapshot() is { Connected: true } o ? new { o.Streaming, o.Recording, o.RecordPaused } : null,
+        obs = cfgNow?.Obs.Enabled == true && sp.GetRequiredService<ObsMonitor>().Snapshot() is { Connected: true } o ? new { o.Streaming, o.Recording, o.RecordPaused } : null,
         toggles = StateParts.Read("toggles", () => cfgNow is null ? null : Shortcuts.States(cfgNow, push, audioControl, () => audioNow)),
         cycles = StateParts.Read("cycles", () => cfgNow is null ? null : Shortcuts.CycleStates(cfgNow)),
         phoneMic = StateParts.Read("phoneMic", () => sp.GetRequiredService<PhoneMic>().PhoneState(phoneMicCaptured)),
+        phoneWebcam = StateParts.Read("phoneWebcam", () => sp.GetRequiredService<PhoneWebcam>().Snapshot()),
+        mediaDemand = StateParts.Read("mediaDemand", () => sp.GetRequiredService<PhoneMediaHub>().CurrentDemand()),
+        screenCast = StateParts.Read("screenCast", () => sp.GetRequiredService<ScreenCastService>().Snapshot()),
         // Windows "follow the computer lock": while the session is locked, a panel with Standby on lets go of its screen hold
         sessionLocked = WindowsSessionState.Locked,
     };
@@ -1756,7 +1906,7 @@ var iosStateFrames = new StateFrameCache(() => State(app.Services, null, include
 // the same for the one phone whose mic is recorded: its frames tell it to hold its Bluetooth headset's call link
 var phoneMicStateFrames = new StateFrameCache(() => State(app.Services, null, phoneMicCaptured: true), streamJson);
 app.MapGet("/api/stream", async (HttpContext ctx, PushStore push, SessionMonitor sessions, GitHubMonitor gh, SpectrumAnalyzer spectrum,
-    IHostApplicationLifetime life, ILogger<Program> log) =>
+    PhoneMediaHub mediaHub, IHostApplicationLifetime life, ILogger<Program> log) =>
 {
     // Ends when the agent begins to stop, too: the server otherwise waits up to 30 s for this never-ending response
     // before it lets a restart, an update or Quit finish.
@@ -1785,7 +1935,9 @@ app.MapGet("/api/stream", async (HttpContext ctx, PushStore push, SessionMonitor
     }
     using var wake = new SemaphoreSlim(0);
     var poked = 0;
+    var demandDirty = 1; // push initial demand immediately on stream connect
     void OnEmit() { try { wake.Release(); } catch (ObjectDisposedException) { } }
+    void OnDemand(MediaDemandPayload _) { Volatile.Write(ref demandDirty, 1); OnEmit(); }
     // something the phone shows just changed (see StateSignal): send a state now, not at the next whole second
     void OnPoke()
     {
@@ -1797,6 +1949,7 @@ app.MapGet("/api/stream", async (HttpContext ctx, PushStore push, SessionMonitor
     }
     push.Emitted += OnEmit;
     StateSignal.Changed += OnPoke;
+    mediaHub.DemandChanged += OnDemand;
     try
     {
         var seq = push.Seq;
@@ -1808,6 +1961,8 @@ app.MapGet("/api/stream", async (HttpContext ctx, PushStore push, SessionMonitor
         var tick = 0;
         while (!ct.IsCancellationRequested && StillAuthorized())
         {
+            if (Interlocked.Exchange(ref demandDirty, 0) == 1)
+                await Send("media-demand", mediaHub.CurrentDemand());
             foreach (var e in push.Since(seq)) { if (e.Reaches(device)) await Send("event", e); seq = e.Seq; }
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var tickDue = now >= next;
@@ -1862,6 +2017,7 @@ app.MapGet("/api/stream", async (HttpContext ctx, PushStore push, SessionMonitor
     {
         push.Emitted -= OnEmit;
         StateSignal.Changed -= OnPoke;
+        mediaHub.DemandChanged -= OnDemand;
         log.LogInformation("live stream closed ({Via})", via);
         // the phone lost its USB link: its adb reverse rule may be gone, so the next adb round asks for it again (#1620)
         if (via == "USB" && !life.ApplicationStopping.IsCancellationRequested) adbReverse.Recheck();
@@ -2029,6 +2185,9 @@ app.MapGet("/api/work/conversation", async (HttpContext ctx, string id, ConfigSt
     // DSH keeps the chat in the session log the monitor already found, so it needs no home lookup.
     if (id.StartsWith("dsh:", StringComparison.Ordinal))
         return Results.Json(DshTranscript.ForEndpoint(cfg, sessions, id));
+    // Antigravity: local brain transcript.jsonl, gated by Antigravity.ShareConversation.
+    if (id.StartsWith("antigravity:", StringComparison.Ordinal))
+        return Results.Json(AntigravityTranscript.ForPhone(cfg.Get().Antigravity.ShareConversation, sessions.Snapshot(), id));
     // a Kiro session: its own log and its own switch (Settings › Kiro › "Show the conversation on the phone")
     if (id.StartsWith("kiro:", StringComparison.Ordinal))
         return Results.Json(KiroTranscript.ForPhone(cfg.Get().Kiro.ShareConversation, sessions.Snapshot(), id, sessions.KiroSessionDir));
@@ -2152,7 +2311,15 @@ app.MapPost(AntigravityHook.Endpoint, async (HttpRequest req, ConfigStore cfg, A
     return output is null ? Results.Text("") : Results.Json(output);
 });
 app.MapGet("/api/antigravity/hook", () => Results.Json(AntigravityHook.Status()));
-app.MapPost("/api/antigravity/hook", (ConfigStore cfg) => AntigravityHook.Configure(true, Port, cfg.Get().Claude.TimeoutSec) is { } err ? Results.BadRequest(new { error = err }) : Results.Ok());
+app.MapPost("/api/antigravity/hook", (ConfigStore cfg) =>
+{
+    var c = cfg.Get();
+    var mode = c.Antigravity.PhoneApprovalMode;
+    var timeout = string.Equals(mode, "all", StringComparison.OrdinalIgnoreCase)
+        ? Math.Max(c.Claude.TimeoutSec, c.Antigravity.QuestionTimeoutSec)
+        : c.Antigravity.QuestionTimeoutSec;
+    return AntigravityHook.Configure(true, Port, timeout, mode) is { } err ? Results.BadRequest(new { error = err }) : Results.Ok();
+});
 app.MapDelete("/api/antigravity/hook", (ConfigStore cfg) => AntigravityHook.Configure(false, Port, cfg.Get().Claude.TimeoutSec) is { } err ? Results.BadRequest(new { error = err }) : Results.Ok());
 
 // WorkBuddy answers the same Claude-protocol PermissionRequest hook; its settings file is ~/.workbuddy/settings.json
@@ -2259,13 +2426,15 @@ app.MapGet("/api/spectrum", (SpectrumAnalyzer spectrum) =>
 // Output of a command widget (the command itself stays here).
 app.MapGet("/api/widget/{page}/{widget}", CommandRunner.Answer);
 
-app.MapGet("/api/config", (ConfigStore cfg, HttpRequest req, ShortcutIconUploads icons, SoundUploads sounds, WallpaperStore wallpaper, PagePictures pagePictures, FontStore font, PluginStore pluginStore) =>
+app.MapGet("/api/config", (ConfigStore cfg, HttpRequest req, ShortcutIconUploads icons, SoundUploads sounds, WallpaperStore wallpaper, DepthWallpaperStore depthWallpaper, PagePictures pagePictures, FontStore font, PluginStore pluginStore) =>
 {
     var (settings, version) = cfg.GetLive();
     // the phone the request came from (its tunnel key) is the one "Phone to use" names, also by a remembered phone's
-    // serial number while it is on Wi-Fi ADB
-    var standby = req.HttpContext.Connection.LocalPort == usb.Port && !string.IsNullOrEmpty(settings.DeviceSerial)
-        && adbReverse.PinnedAny(settings, usb.SerialsOf(req.Headers.Authorization));
+    // serial number while it is on Wi-Fi ADB; over Wi-Fi LAN, also allow standby when the chosen phone is managed over Wi-Fi ADB
+    var localPort = req.HttpContext.Connection.LocalPort;
+    var standby = !string.IsNullOrEmpty(settings.DeviceSerial)
+        && ((localPort == usb.Port && adbReverse.PinnedAny(settings, usb.SerialsOf(req.Headers.Authorization)))
+            || (localPort != Port && localPort != usb.Port && adbReverse.ChosenPhones().Length > 0));
     var device = req.Headers["X-PhoneBox-Device"].ToString();
     return Results.Json(new
     {
@@ -2273,7 +2442,9 @@ app.MapGet("/api/config", (ConfigStore cfg, HttpRequest req, ShortcutIconUploads
         config = settings.ToPublic(device,
             s => icons.Revision(s.Id) is { } up ? (up, true) : (ShortcutIcons.Revision(s), false), wallpaper.Revision(), standby,
             pagePicture: pagePictures.Revision, soundRev: sounds.Revision, customFont: font.Info(),
-            plugins: pluginStore.Announce(settings, device), minSize: t => pluginStore.MinSize(settings, t))
+            plugins: pluginStore.Announce(settings, device), minSize: t => pluginStore.MinSize(settings, t),
+            depthWallpaper: depthWallpaper.Revisions(settings.Display.Wallpaper),
+            systemAccent: SystemAccent.Read())
     });
 });
 
@@ -2306,6 +2477,17 @@ app.MapDelete("/api/settings/font", (HttpRequest req, ConfigStore cfg, FontStore
 // picture for this page", Settings › Pages). The panel asks with ?v=<revision>, so the picture may be kept for good.
 app.MapGet("/api/wallpaper", (WallpaperStore wallpaper, PagePictures pagePictures, ConfigStore cfg, HttpResponse res, string? v, string? page) =>
     WallpaperFile(wallpaper, pagePictures, cfg, res, v, page));
+app.MapGet("/api/wallpaper/depth", (DepthWallpaperStore depthWallpaper, ConfigStore cfg, HttpRequest req, HttpResponse res, string? layer, string? v) =>
+{
+    if (layer is not ("base" or "fg")) return Results.BadRequest(new { error = "layer must be base or fg" });
+    if (depthWallpaper.Read(cfg.Get().Display.Wallpaper, layer) is not { } asset) return Results.NotFound();
+    res.Headers.ETag = asset.ETag;
+    res.Headers.XContentTypeOptions = "nosniff";
+    res.Headers.CacheControl = v == asset.Revision ? "private, max-age=31536000, immutable" : "private, no-cache";
+    if (req.Headers.IfNoneMatch.Any(t => string.Equals(t?.Trim(), asset.ETag, StringComparison.Ordinal)))
+        return Results.StatusCode(StatusCodes.Status304NotModified);
+    return Results.File(asset.Bytes, asset.ContentType);
+});
 // Uploading and removing it: under /api/settings, so local only like the rest of the settings API. The version bump
 // tells connected phones to load the config, and with it the new revision. A page picture needs a saved page.
 app.MapPost("/api/settings/wallpaper", (HttpRequest req, ConfigStore cfg, WallpaperStore wallpaper, PagePictures pagePictures, string? page) =>
@@ -2401,6 +2583,15 @@ app.MapPost("/api/media/{action}", async (string action, long? ms, MediaMonitor 
     }, ct);
     StateSignal.Poke();
     return outcome.Ok ? Results.Json(new { ok = true, media = outcome.Media }) : Results.BadRequest();
+});
+
+// Focus the desktop window of the app currently playing media on this PC.
+app.MapPost("/api/media/focus", (MediaMonitor media, ControlDeck deck, RunningAppsService runningApps) =>
+{
+    var shown = deck.EffectiveMedia(media.Snapshot());
+    if (shown is null || shown.ReadOnly) return Results.NotFound();
+    var ok = runningApps.FocusByMediaHint(shown.SourceId, shown.App);
+    return ok ? Results.Json(new { ok = true, app = shown.App }) : Results.NotFound();
 });
 
 // Now Playing swipes between the players that have a media session (Windows)
@@ -2725,6 +2916,12 @@ static void AddMonitor<T>(IServiceCollection s) where T : class, IHostedService
 {
     s.AddSingleton<T>();
     s.AddHostedService(sp => sp.GetRequiredService<T>());
+}
+
+static void AddLazyMonitor<T>(IServiceCollection s, Func<AgentConfig, bool> shouldRun) where T : class, IHostedService
+{
+    s.AddSingleton<T>();
+    s.AddSingleton(new LazyMonitorSpec(typeof(T), shouldRun));
 }
 
 /// <summary>Body of POST /api/pair/claim.</summary>

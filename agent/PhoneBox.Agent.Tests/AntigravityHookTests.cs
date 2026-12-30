@@ -142,7 +142,7 @@ public sealed class AntigravityHookTests : IDisposable
     [Fact]
     public async Task CardShowsToolCommandAndProjectWithoutPromptOrTranscript()
     {
-        var cfg = Config("""{"claude":{"phoneApprovals":false,"timeoutSec":30},"antigravity":{"phoneApprovals":true}}""");
+        var cfg = Config("""{"claude":{"phoneApprovals":false,"timeoutSec":30},"antigravity":{"phoneApprovals":true,"phoneApprovalMode":"all"}}""");
         using var push = new PushStore(NullLogger<PushStore>.Instance, Path.Combine(_dir, "push.json"));
         var approvals = new ApprovalStore(push, NullLogger<ApprovalStore>.Instance);
         var sessions = new SessionMonitor(NullLogger<SessionMonitor>.Instance);
@@ -166,7 +166,7 @@ public sealed class AntigravityHookTests : IDisposable
     [Fact]
     public async Task DenyFromPhoneReturnsDenyDecisionWithReason()
     {
-        var cfg = Config("""{"claude":{"timeoutSec":30},"antigravity":{"phoneApprovals":true}}""");
+        var cfg = Config("""{"claude":{"timeoutSec":30},"antigravity":{"phoneApprovals":true,"phoneApprovalMode":"all"}}""");
         using var push = new PushStore(NullLogger<PushStore>.Instance, Path.Combine(_dir, "push.json"));
         var approvals = new ApprovalStore(push, NullLogger<ApprovalStore>.Instance);
         Interlocked.Exchange(ref ApprovalStore.PhoneLastSeen, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
@@ -207,7 +207,7 @@ public sealed class AntigravityHookTests : IDisposable
     [Fact]
     public async Task CancelledRequestFailsOpen()
     {
-        var cfg = Config("""{"claude":{"timeoutSec":30},"antigravity":{"phoneApprovals":true}}""");
+        var cfg = Config("""{"claude":{"timeoutSec":30},"antigravity":{"phoneApprovals":true,"phoneApprovalMode":"all"}}""");
         using var push = new PushStore(NullLogger<PushStore>.Instance, Path.Combine(_dir, "push.json"));
         var approvals = new ApprovalStore(push, NullLogger<ApprovalStore>.Instance);
         Interlocked.Exchange(ref ApprovalStore.PhoneLastSeen, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
@@ -234,11 +234,18 @@ public sealed class AntigravityHookTests : IDisposable
         var root = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
         var entry = root[AntigravityHook.HookKey]!.AsObject();
         var group = entry["PreToolUse"]![0]!.AsObject();
-        Assert.Equal(AntigravityHook.DefaultMatcher, group["matcher"]!.GetValue<string>());
+        Assert.Equal(AntigravityHook.QuestionsMatcher, group["matcher"]!.GetValue<string>());
         var handler = group["hooks"]![0]!.AsObject();
         Assert.Equal("command", handler["type"]!.GetValue<string>());
         Assert.Contains("http://127.0.0.1:8765/api/hooks/antigravity/permission", handler["command"]!.GetValue<string>());
-        Assert.Equal(105, handler["timeout"]!.GetValue<int>());
+        Assert.Equal(270, handler["timeout"]!.GetValue<int>());
+
+        // Switching mode to "all" updates the matcher to include commands/writes/edits/MCP calls.
+        Assert.Null(AntigravityHook.Configure(true, 8765, 90, path, windows: false, mode: "all"));
+        var allRoot = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        var allGroup = allRoot[AntigravityHook.HookKey]!["PreToolUse"]![0]!.AsObject();
+        Assert.Equal(AntigravityHook.AllMatcher, allGroup["matcher"]!.GetValue<string>());
+        Assert.Equal(105, allGroup["hooks"]![0]!["timeout"]!.GetValue<int>());
 
         Assert.Null(AntigravityHook.Configure(false, 8765, 90, path, windows: false));
         Assert.False(AntigravityHook.Installed(path));

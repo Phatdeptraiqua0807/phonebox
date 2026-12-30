@@ -683,7 +683,16 @@ class MainActivity : Activity(), SensorEventListener {
         handleBackGesture()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         decideGraphics() // before the WebView is made: it is drawn in software from its first frame
-        link = AgentLink(this) { standbyHandler.post { updateStandbyMode() } }
+        link = AgentLink(this) {
+            standbyHandler.post { updateStandbyMode() }
+            if (link.route == AgentLink.Route.USB) PhoneMediaController.notifyUsbConnected()
+        }
+        PhoneMediaController.bindApp(this, link)
+        PhoneMediaController.permissionRequester = { perms ->
+            runOnUiThread {
+                if (!destroyed && Build.VERSION.SDK_INT >= 23) requestPermissions(perms, PHONE_MEDIA_PERMISSION_REQUEST)
+            }
+        }
         // once per process, not per activity, on a thread of its own: this activity's executor may be shut down before it runs
         if (lastRunLogged.compareAndSet(false, true)) Thread({ logLastRun() }, "fd-last-run").apply { isDaemon = true }.start()
         // #1291: a main thread that stops answering puts where it (and the page's JavaBridge thread) is stuck in the log.
@@ -694,6 +703,7 @@ class MainActivity : Activity(), SensorEventListener {
         // often, up to every 30 s (#1035): each attempt costs a connection, and the panel's own poll still notices the computer coming back
         stream = AgentStream(link, retryMaxMs = PANEL_STREAM_RETRY_MAX_MS, quickRetries = PANEL_STREAM_QUICK_RETRIES) { event, data ->
             markHostAnswer()   // a beat on the live stream is proof of life too
+            if (event == "media-demand") PhoneMediaController.onDemandJson(data)
             val js = "window.onAgentStream && window.onAgentStream(${JSONObject.quote(event)}, ${JSONObject.quote(data)})"
             runOnUiThread { if (!destroyed) web.evaluateJavascript(js, null) }
         }
@@ -897,7 +907,10 @@ class MainActivity : Activity(), SensorEventListener {
         if (destroyed || isFinishing || isDestroyed || gone !== web) return // a late callback from an old view
         dismissFullscreenView(requestExit = false, restoreFocus = false)
         stopScreenVideo()
+        hideNativeCamViewfinder()
         screenSurface = null // goes with the old content view
+        camVfContainer = null
+        camVfTexture = null
         (gone.parent as? ViewGroup)?.removeView(gone)
         gone.destroy()
         val fresh = createPanelWebView() ?: run { showWebViewFailure(); return }
@@ -1525,6 +1538,8 @@ class MainActivity : Activity(), SensorEventListener {
         }
         if (requestCode == Dictation.PERMISSION_REQUEST)
             dictation.onPermission(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+        if (requestCode == PHONE_MEDIA_PERMISSION_REQUEST)
+            PhoneMediaController.onPermissionsGranted()
     }
 
     private fun tellAppBadges() {
@@ -1573,6 +1588,8 @@ class MainActivity : Activity(), SensorEventListener {
             web.evaluateJavascript("window.onAppPause && window.onAppPause(true)", null)
             web.onPause()
         }
+        // Detach preview Surface when Activity backgrounds; PhoneMediaService keeps Camera2 H.264 + Mic Opus live!
+        hideNativeCamViewfinder()
         super.onPause()
     }
 
@@ -1586,6 +1603,8 @@ class MainActivity : Activity(), SensorEventListener {
         haVoiceExecutor.shutdownNow()
         chatExecutor.shutdownNow()
         PhoneMediaMonitor.onChange = null
+        PhoneMediaController.permissionRequester = null
+        hideNativeCamViewfinder()
         AppBadges.onChange = null
         standbyDestroyed = true
         standbyHandler.removeCallbacks(standbyTick)
@@ -1826,6 +1845,177 @@ class MainActivity : Activity(), SensorEventListener {
         if (hasWeb) web.evaluateJavascript("window.onScreenVideo && window.onScreenVideo(${JSONObject.quote(json)})", null)
     }
 
+    // Native zero-bandwidth Camera2 TextureView viewfinder overlaid cleanly inside the Fluent Home camera card.
+    private var camVfContainer: FrameLayout? = null
+    private var camVfTexture: android.view.TextureView? = null
+    private var camVfBadge: TextView? = null
+    private var camVfRadiusPx: Float = 24f
+
+    private fun showNativeCamViewfinder(left: Float, top: Float, width: Float, height: Float, radiusDp: Float) {
+        val parent = web.parent as? ViewGroup ?: return
+        val d = resources.displayMetrics.density
+        camVfRadiusPx = maxOf(0f, radiusDp * d)
+
+        val container = camVfContainer ?: FrameLayout(this).also { fl ->
+            fl.setBackgroundColor(0xFF111318.toInt())
+            fl.clipToOutline = true
+            fl.outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: android.graphics.Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, camVfRadiusPx)
+                }
+            }
+
+            val tv = android.view.TextureView(this)
+            tv.surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(surface: android.graphics.SurfaceTexture, w: Int, h: Int) {
+                    PhoneMediaController.onViewfinderReady(tv, surface)
+                }
+                override fun onSurfaceTextureSizeChanged(surface: android.graphics.SurfaceTexture, w: Int, h: Int) {
+                    PhoneMediaController.onViewfinderReady(tv, surface)
+                }
+                override fun onSurfaceTextureDestroyed(surface: android.graphics.SurfaceTexture): Boolean {
+                    PhoneMediaController.onViewfinderDestroyed(tv)
+                    return true
+                }
+                override fun onSurfaceTextureUpdated(surface: android.graphics.SurfaceTexture) {}
+            }
+            fl.addView(tv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            camVfTexture = tv
+
+            // Crisp translucent top-left LIVE pill
+            val badge = TextView(this).apply {
+                text = "● LIVE"
+                setTextColor(0xFFFFFFFF.toInt())
+                textSize = 13f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setPadding((12 * d).toInt(), (6 * d).toInt(), (12 * d).toInt(), (6 * d).toInt())
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(0xB812161E.toInt())
+                    setStroke(maxOf(1, (1 * d).toInt()), 0x44FFFFFF)
+                    cornerRadius = 999f
+                }
+            }
+            fl.addView(badge, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.START,
+            ).apply { leftMargin = (10 * d).toInt(); topMargin = (10 * d).toInt() })
+            camVfBadge = badge
+
+            // Bottom-right large finger-friendly pill buttons: Flip, Hide preview (battery saver), Stop camera
+            val actions = android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            fun pillBtn(label: String, bgColor: Int, minWidthDp: Int, textSp: Float, onClick: () -> Unit): TextView = TextView(this).apply {
+                text = label
+                setTextColor(0xFFFFFFFF.toInt())
+                textSize = textSp
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                gravity = Gravity.CENTER
+                minWidth = (minWidthDp * d).toInt()
+                minHeight = (44 * d).toInt()
+                setPadding((14 * d).toInt(), 0, (14 * d).toInt(), 0)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(bgColor)
+                    setStroke(maxOf(1, (1.2f * d).toInt()), 0x55FFFFFF)
+                    cornerRadius = 999f
+                }
+                setOnClickListener {
+                    it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                    onClick()
+                }
+            }
+            val flipBtn = pillBtn("⇄", 0xCC161B24.toInt(), 50, 18f) {
+                postMediaControl("/api/phone-webcam/facing")
+            }
+            val hideBtn = pillBtn("Ẩn", 0xCC161B24.toInt(), 56, 14f) {
+                hideNativeCamViewfinder()
+                if (!destroyed && hasWeb) {
+                    web.evaluateJavascript(
+                        "window.onNativeCamSnapshot && window.onNativeCamSnapshot('{\"enabled\":true,\"viewfinder\":false}')",
+                        null,
+                    )
+                }
+                postMediaControl("/api/phone-webcam/viewfinder?on=false")
+            }
+            val stopBtn = pillBtn("✕ Tắt", 0xE6DC2626.toInt(), 74, 14f) {
+                hideNativeCamViewfinder()
+                if (!destroyed && hasWeb) {
+                    web.evaluateJavascript(
+                        "window.onNativeCamSnapshot && window.onNativeCamSnapshot('{\"enabled\":false,\"suppressed\":true}')",
+                        null,
+                    )
+                }
+                postMediaControl("/api/phone-webcam/toggle?on=false")
+            }
+            val gap = (8 * d).toInt()
+            actions.addView(flipBtn, android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, (44 * d).toInt()
+            ).apply { marginEnd = gap })
+            actions.addView(hideBtn, android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, (44 * d).toInt()
+            ).apply { marginEnd = gap })
+            actions.addView(stopBtn, android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, (44 * d).toInt()
+            ))
+            fl.addView(actions, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.END,
+            ).apply { rightMargin = (10 * d).toInt(); bottomMargin = (10 * d).toInt() })
+
+            camVfContainer = fl
+        }
+
+        if (container.parent !== parent) {
+            (container.parent as? ViewGroup)?.removeView(container)
+            parent.addView(container, FrameLayout.LayoutParams(1, 1, Gravity.TOP or Gravity.START))
+        }
+
+        val lp = container.layoutParams as? FrameLayout.LayoutParams ?: FrameLayout.LayoutParams(1, 1)
+        lp.gravity = Gravity.TOP or Gravity.START
+        lp.leftMargin = Math.round(left * d)
+        lp.topMargin = Math.round(top * d)
+        lp.width = maxOf(1, Math.round(width * d))
+        lp.height = maxOf(1, Math.round(height * d))
+        container.layoutParams = lp
+        container.visibility = View.VISIBLE
+        container.bringToFront()
+        container.invalidateOutline()
+
+        val dNow = PhoneMediaController.lastDemand
+        camVfBadge?.text = if (dNow.facing == "back") "● LIVE · Sau" else "● LIVE · Trước"
+        camVfTexture?.let { PhoneMediaController.attachViewfinder(it) }
+    }
+
+    private fun hideNativeCamViewfinder() {
+        PhoneMediaController.attachViewfinder(null)
+        camVfContainer?.visibility = View.GONE
+    }
+
+    private fun postMediaControl(path: String) {
+        Thread({
+            try {
+                val reply = link.request("POST", path, ByteArray(0), "application/json", 4000)
+                val body = reply.body.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                if (reply.code in 200..299 && body.startsWith("{")) {
+                    runOnUiThread {
+                        if (!destroyed && hasWeb) {
+                            try {
+                                val obj = JSONObject(body)
+                                val facing = obj.optString("facing", "front")
+                                camVfBadge?.text = if (facing == "back") "● LIVE · Sau" else "● LIVE · Trước"
+                            } catch (_: Exception) {}
+                            web.evaluateJavascript(
+                                "window.onNativeCamSnapshot && window.onNativeCamSnapshot(${JSONObject.quote(body)})",
+                                null,
+                            )
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }, "phone-media-ctrl").start()
+    }
+
     // The panel used to be served from https://$ASSET_HOST. Its localStorage (the settings kept for an offline start,
     // counters, timers, checklists) belongs to that origin, so it is copied over once, before the panel first starts on
     // http: read on an empty page of the old origin, written on one of the new, keeping anything already there. After a
@@ -2016,6 +2206,26 @@ class MainActivity : Activity(), SensorEventListener {
         @JavascriptInterface
         fun screenVideoStop(key: String) {
             if (ok(key)) runOnUiThread { if (!destroyed) stopScreenVideo() }
+        }
+
+        /** True when this APK includes native Camera2/H.264 + AudioRecord/Opus streaming & zero-bandwidth TextureView viewfinder. */
+        @JavascriptInterface
+        fun hasNativePhoneMedia(key: String): Boolean = ok(key)
+
+        /** Places or hides the native Camera2 TextureView viewfinder matching the panel's camera box (CSS px). */
+        @JavascriptInterface
+        fun phoneCamViewfinder(key: String, left: Float, top: Float, width: Float, height: Float, radius: Float, visible: Boolean) {
+            if (!ok(key)) return
+            val box = floatArrayOf(left, top, width, height, radius)
+            if (!box.all { it.isFinite() }) return
+            runOnUiThread {
+                if (destroyed || !hasWeb) return@runOnUiThread
+                if (visible && width >= 40f && height >= 40f) {
+                    showNativeCamViewfinder(left, top, width, height, radius)
+                } else {
+                    hideNativeCamViewfinder()
+                }
+            }
         }
 
         /** This phone's clipboard text for the screen view's Paste button, read only when it is tapped; never logged. */
@@ -2692,6 +2902,7 @@ class MainActivity : Activity(), SensorEventListener {
         const val PANEL_STREAM_QUICK_RETRIES = 8
         private const val FD_CENSUS_KEY = "fd-census"
         private const val GRAPHICS_RESTART_KEY = "graphics-loss-restart"
+        private const val PHONE_MEDIA_PERMISSION_REQUEST = 4208
         private val READ_ONLY_IMAGES = setOf("/agent/api/art", "/agent/api/controls/radio-logo", "/agent/api/apps/icon", "/agent/api/discord/img", "/agent/api/shortcuts/icon",
             "/agent/api/steam/cover", "/agent/api/wallpaper")
         private val PASSED_HEADERS = setOf("content-security-policy", "x-content-type-options")

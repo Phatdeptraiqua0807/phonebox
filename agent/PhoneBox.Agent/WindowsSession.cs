@@ -14,8 +14,8 @@ public sealed class WindowsSessionConfig
     public bool Follow { get; set; }
 }
 
-/// <summary>What happened to the Windows session or to the computer's power.</summary>
-internal enum SessionSignal { Lock, Unlock, Suspend, Resume }
+/// <summary>What happened to the Windows session, console display or computer power.</summary>
+internal enum SessionSignal { Lock, Unlock, Suspend, Resume, DisplayOff, DisplayOn }
 
 /// <summary>Where the signals come from: Windows' own events in the Windows build, nothing anywhere else (and in tests, a fake).</summary>
 internal interface ISessionEventSource : IDisposable
@@ -53,7 +53,7 @@ internal sealed class WindowsSessionPolicy(Func<bool> enabled, Func<bool> ending
     private readonly object _state = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly HashSet<string> _slept = [];
-    private bool _locked, _suspended;
+    private bool _locked, _suspended, _displayOff;
     private int _retrying;
 
     /// <summary>How long a resume waits for a lock that Windows raises right after it, before waking the phone.</summary>
@@ -68,31 +68,39 @@ internal sealed class WindowsSessionPolicy(Func<bool> enabled, Func<bool> ending
     public TimeSpan[] RetryDelays { get; init; } = [TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(30)];
 
     public bool Locked { get { lock (_state) return _locked; } }
+    public bool DisplayOff { get { lock (_state) return _displayOff; } }
     /// <summary>The phones (ids, see <see cref="IChosenPhones"/>) this follower put to sleep and has not woken yet.</summary>
     public string[] Slept { get { lock (_state) return [.. _slept]; } }
 
     /// <summary>
-    /// For the panel: the option is on and the session is locked. With Standby on the panel then lets go of its screen hold
-    /// (no key events are involved, so this also covers a phone that adb cannot reach) until the session unlocks.
+    /// For the panel: the option is on and the session is locked or the PC display is off. With Standby on the panel
+    /// then lets go of its screen hold (no key events are involved, so this also covers a phone that adb cannot reach)
+    /// until the session unlocks and the display turns back on.
     /// </summary>
-    public bool HoldsPanelDark => enabled() && Locked; // also while the session ends: the panel must not retake its hold then
+    public bool HoldsPanelDark => enabled() && (Locked || DisplayOff); // also while the session ends: the panel must not retake its hold then
 
     private bool Active => enabled() && !ending();
 
     public async Task HandleAsync(SessionSignal signal, CancellationToken ct = default)
     {
         // the state moves on at once; the phone calls below follow it, one at a time, and each one asks again what is
-        // wanted by then: a sleep that was queued must not run after the unlock that came behind it
+        // wanted by then: a sleep that was queued must not run after the unlock or display-on that came behind it
+        bool darkChanged;
         lock (_state)
         {
+            var wasDark = _locked || _displayOff;
             switch (signal)
             {
                 case SessionSignal.Lock: _locked = true; break;
                 case SessionSignal.Unlock: _locked = false; break;
                 case SessionSignal.Suspend: _suspended = true; break;
                 case SessionSignal.Resume: _suspended = false; break;
+                case SessionSignal.DisplayOff: _displayOff = true; break;
+                case SessionSignal.DisplayOn: _displayOff = false; break;
             }
+            darkChanged = (_locked || _displayOff) != wasDark;
         }
+        if (darkChanged) StateSignal.Poke();
         try
         {
             if (signal == SessionSignal.Resume && ResumeSettle > TimeSpan.Zero) await Task.Delay(ResumeSettle, ct);
@@ -105,9 +113,10 @@ internal sealed class WindowsSessionPolicy(Func<bool> enabled, Func<bool> ending
                 {
                     case SessionSignal.Lock when Wants(locked: true, suspended: false):
                     case SessionSignal.Suspend when Wants(locked: null, suspended: true):
+                    case SessionSignal.DisplayOff when Wants(locked: null, suspended: false, displayOff: true):
                         await SleepAsync(only: null, signal == SessionSignal.Suspend ? SuspendBudget : null, ct);
                         break;
-                    case SessionSignal.Unlock or SessionSignal.Resume when Awake():
+                    case SessionSignal.Unlock or SessionSignal.Resume or SessionSignal.DisplayOn when Awake():
                         await WakeSleptAsync(ct);
                         break;
                 }
@@ -117,26 +126,27 @@ internal sealed class WindowsSessionPolicy(Func<bool> enabled, Func<bool> ending
         catch (OperationCanceledException) { }  // the session is ending, or the follower stops: nothing more to do
     }
 
-    /// <summary>A phone connected (or came back) while the session is locked: it goes to sleep too, and counts as one of ours.</summary>
+    /// <summary>A phone connected (or came back) while the session is locked or display is off: it goes to sleep too, and counts as one of ours.</summary>
     public async Task PhoneConnectedAsync(string serial, CancellationToken ct = default)
     {
-        if (!Active || !Locked) return;
+        if (!Active || !HoldsPanelDark) return;
         await _gate.WaitAsync(ct);
         try
         {
-            if (Active && Locked) await SleepAsync([serial], null, ct);
+            if (Active && HoldsPanelDark) await SleepAsync([serial], null, ct);
         }
         catch (OperationCanceledException) { }
         finally { _gate.Release(); }
     }
 
-    private bool Wants(bool? locked, bool suspended)
+    private bool Wants(bool? locked, bool suspended, bool? displayOff = null)
     {
-        lock (_state) return (locked is null || _locked == locked) && _suspended == suspended;
+        lock (_state) return (locked is null || _locked == locked) && _suspended == suspended
+            && (displayOff is null || _displayOff == displayOff);
     }
 
-    /// <summary>Neither locked nor suspended now (after an unlock that is not true while the computer sleeps again).</summary>
-    private bool Awake() { lock (_state) return !_locked && !_suspended; }
+    /// <summary>Neither locked, suspended nor display-off now (after an unlock that is not true while the computer sleeps again).</summary>
+    private bool Awake() { lock (_state) return !_locked && !_suspended && !_displayOff; }
 
     private async Task SleepAsync(IReadOnlyCollection<string>? only, TimeSpan? budget, CancellationToken ct)
     {
@@ -212,8 +222,33 @@ internal static class WindowsSessionState
     private static volatile WindowsSessionPolicy? _active;
     internal static WindowsSessionPolicy? Active { get => _active; set => _active = value; }
 
-    /// <summary>True while the option is on and the Windows session is locked (always false elsewhere).</summary>
+    /// <summary>True while the option is on and the Windows session is locked or display is off (always false elsewhere).</summary>
     public static bool Locked => _active?.HoldsPanelDark == true;
+
+    /// <summary>
+    /// Converts a <c>GUID_CONSOLE_DISPLAY_STATE</c> DWORD (0=off, 1=on, 2=dimmed) into a transition signal.
+    /// The initial notification seeds state without firing; dimmed (2) leaves the last on/off state alone so
+    /// 1 -> 2 -> 0 fires <see cref="SessionSignal.DisplayOff"/> and 1 -> 2 -> 1 stays silent.
+    /// </summary>
+    internal static SessionSignal? ParseDisplayStateTransition(ref int? lastState, int nextState)
+    {
+        if (lastState is null)
+        {
+            lastState = nextState == 0 ? 0 : 1;
+            return null;
+        }
+        if (nextState == 0 && lastState != 0)
+        {
+            lastState = 0;
+            return SessionSignal.DisplayOff;
+        }
+        if (nextState == 1 && lastState == 0)
+        {
+            lastState = 1;
+            return SessionSignal.DisplayOn;
+        }
+        return null;
+    }
 }
 
 /// <summary>Runs <see cref="WindowsSessionPolicy"/> on the signals of <see cref="ISessionEventSource"/> for as long as the agent runs.</summary>
@@ -248,15 +283,82 @@ internal sealed class WindowsSessionFollower : IDisposable
 }
 
 #if WINDOWS
-/// <summary>Windows' own session and power events (lock and unlock, suspend and resume).</summary>
+/// <summary>Windows' own session, display power and sleep events (lock/unlock, monitor off/on, suspend/resume).</summary>
 internal sealed class WindowsSessionEvents : ISessionEventSource
 {
+    private const int WM_POWERBROADCAST = 0x0218;
+    private const int PBT_POWERSETTINGCHANGE = 0x8013;
+    private const uint DEVICE_NOTIFY_WINDOW_HANDLE = 0;
+    private static readonly Guid GuidConsoleDisplayState = new("6FE69556-704A-47A0-8F24-C28D936FDA47");
+
+    private readonly ILogger? _log;
+    private readonly Thread _displayThread;
+    private volatile System.Windows.Forms.Form? _window;
+    private volatile System.Windows.Forms.ApplicationContext? _ctx;
+    private volatile bool _disposed;
+    private nint _notifyHandle;
+    private int? _lastDisplayState;
+
     public event Action<SessionSignal>? Signal;
 
-    public WindowsSessionEvents()
+    public WindowsSessionEvents(ILogger? log = null)
     {
+        _log = log;
         Microsoft.Win32.SystemEvents.SessionSwitch += OnSwitch;
         Microsoft.Win32.SystemEvents.PowerModeChanged += OnPower;
+        _displayThread = new Thread(RunDisplayWatcher) { IsBackground = true, Name = "win-display-power" };
+        _displayThread.SetApartmentState(ApartmentState.STA);
+        _displayThread.Start();
+    }
+
+    private void RunDisplayWatcher()
+    {
+        try
+        {
+            var win = new PowerMessageWindow(OnDisplayPowerSetting);
+            _ = win.Handle; // top-level hidden window (not HWND_MESSAGE) receives WM_POWERBROADCAST reliably
+            var guid = GuidConsoleDisplayState;
+            var handle = RegisterPowerSettingNotification(win.Handle, ref guid, DEVICE_NOTIFY_WINDOW_HANDLE);
+            if (handle == 0)
+            {
+                _log?.LogWarning("Could not register Windows display power notification (error {Error})",
+                    System.Runtime.InteropServices.Marshal.GetLastWin32Error());
+                win.Dispose();
+                return;
+            }
+            _notifyHandle = handle;
+            var ctx = new System.Windows.Forms.ApplicationContext();
+            _ctx = ctx;
+            _window = win;
+            if (_disposed)
+            {
+                UnregisterDisplayHandle();
+                win.Dispose();
+                return;
+            }
+            _log?.LogInformation("Listening for Windows display power changes (GUID_CONSOLE_DISPLAY_STATE)");
+            System.Windows.Forms.Application.Run(ctx);
+            UnregisterDisplayHandle();
+            win.Dispose();
+        }
+        catch (Exception ex)
+        {
+            _log?.LogWarning(ex, "Windows display power watcher stopped");
+        }
+    }
+
+    private void OnDisplayPowerSetting(int nextState)
+    {
+        var sig = WindowsSessionState.ParseDisplayStateTransition(ref _lastDisplayState, nextState);
+        if (sig is not { } s) return;
+        _log?.LogInformation("Windows display power -> {Signal}", s);
+        Signal?.Invoke(s);
+    }
+
+    private void UnregisterDisplayHandle()
+    {
+        var h = Interlocked.Exchange(ref _notifyHandle, 0);
+        if (h != 0) UnregisterPowerSettingNotification(h);
     }
 
     // only the lock screen: a console or remote connect does not mean that the person has signed in again
@@ -280,8 +382,30 @@ internal sealed class WindowsSessionEvents : ISessionEventSource
 
     public void Dispose()
     {
+        _disposed = true;
         Microsoft.Win32.SystemEvents.SessionSwitch -= OnSwitch;
         Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPower;
+        try { _window?.BeginInvoke(() => { UnregisterDisplayHandle(); _ctx?.ExitThread(); }); } catch { }
     }
+
+    private sealed class PowerMessageWindow(Action<int> onState) : System.Windows.Forms.Form
+    {
+        protected override void WndProc(ref System.Windows.Forms.Message m)
+        {
+            if (m.Msg == WM_POWERBROADCAST && (int)m.WParam == PBT_POWERSETTINGCHANGE && m.LParam != 0)
+            {
+                var settingGuid = System.Runtime.InteropServices.Marshal.PtrToStructure<Guid>(m.LParam);
+                var dataLen = System.Runtime.InteropServices.Marshal.ReadInt32(m.LParam, 16);
+                if (settingGuid == GuidConsoleDisplayState && dataLen >= 4)
+                    onState(System.Runtime.InteropServices.Marshal.ReadInt32(m.LParam, 20));
+            }
+            base.WndProc(ref m);
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    private static extern nint RegisterPowerSettingNotification(nint hRecipient, ref Guid powerSettingGuid, uint flags);
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    private static extern bool UnregisterPowerSettingNotification(nint handle);
 }
 #endif

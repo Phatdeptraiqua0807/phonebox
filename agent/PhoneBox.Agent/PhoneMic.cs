@@ -9,40 +9,117 @@ namespace PhoneBox.Agent;
 public interface IPcmOutput : IDisposable
 {
     string DeviceName { get; }
-    /// <summary>True once playback stopped on its own (device unplugged, disabled, driver reset): a new output is needed.</summary>
     bool Faulted { get; }
 }
 
 /// <summary>
-/// The phone's microphone as a computer microphone, without scrcpy.exe: the agent pushes scrcpy-server 5.0.1 to the
-/// phone (only the official file, checked by SHA-256), starts it audio-only with raw PCM, reads it through an adb forward
-/// on 127.0.0.1 and plays it into a playback device picked by name, normally VB-Cable's "CABLE Input", so apps use
-/// "CABLE Output" as their mic. On Linux it plays into a virtual microphone of its own instead (PipeWireMic), which needs
-/// no cable. Reconnects by itself: when the phone is unplugged, and when another tool that uses
-/// scrcpy stops every scrcpy server on the phone, this one included. Muting keeps the connection and plays silence.
+/// The phone's microphone as a computer microphone:
+/// Primary path receives 48 kHz Opus (64–96 kbps) directly from the PhoneBox Android app over USB/Wi-Fi WebSocket
+/// (<see cref="PhoneMediaHub"/>), decodes with Concentus, runs optional RNNoise AI noise suppression, absorbs clock
+/// drift smoothly via <see cref="PcmJitterBuffer"/>, and plays into a matched virtual cable (VB-CABLE "CABLE Input"
+/// or Steam/AudioRelay virtual mic) using WASAPI Event-Sync.
+/// Falls back to <c>scrcpy-server 5.0.1</c> over ADB only when the native Android app is not connected.
 /// </summary>
 public sealed class PhoneMic : BackgroundService
 {
     public const string ActionId = "builtin:phone-mic";
     internal const int ReadTimeoutMs = 2500;
-    /// <summary>How often the read loop looks at the settings (to stop when the mic is turned off or its source changes).</summary>
-    internal const int ConfigCheckMs = 1000;
+    internal const int ConfigCheckMs = 250;
+    /// <summary>Fast on-demand check cadence (80 ms) so opening a call wakes the phone mic almost immediately.</summary>
+    internal const int DemandPollMs = 80;
 
     private readonly ConfigStore _cfg;
     private readonly AdbReverse? _adb;
+    private readonly PhoneMediaHub? _mediaHub;
     private readonly ILogger<PhoneMic> _log;
     private readonly Func<string, int, PcmJitterBuffer, IPcmOutput>? _outputFactory;
-    private readonly HashSet<string> _pushed = []; // phones that have the checked server at RemotePath (this run)
-    private string? _verifiedServer;               // local server file whose hash matched, "path|size|mtime"
+    private readonly Func<PhoneMicConfig, bool> _consumerActive;
+    private readonly PhoneMicAudioProcessor _audioProc;
+    private readonly SemaphoreSlim _outputWake = new(0, 1);
+    private readonly SemaphoreSlim _loopWake = new(0, 1);
+    private readonly HashSet<string> _pushed = [];
+    private string? _verifiedServer;
 
     public PcmJitterBuffer Buffer { get; } = new();
 
-    public PhoneMic(ConfigStore cfg, AdbReverse adb, ILogger<PhoneMic> log) : this(cfg, adb, log, DefaultOutput()) { }
+    public PhoneMic(ConfigStore cfg, AdbReverse adb, PhoneMediaHub mediaHub, ILogger<PhoneMic> log)
+        : this(cfg, adb, log, DefaultOutput(), DefaultConsumerActive, mediaHub) { }
 
-    internal PhoneMic(ConfigStore cfg, AdbReverse? adb, ILogger<PhoneMic> log, Func<string, int, PcmJitterBuffer, IPcmOutput>? output)
+    internal PhoneMic(ConfigStore cfg, AdbReverse? adb, ILogger<PhoneMic> log, Func<string, int, PcmJitterBuffer, IPcmOutput>? output,
+        Func<PhoneMicConfig, bool>? consumerActive = null, PhoneMediaHub? mediaHub = null, IAudioDenoiser? denoiser = null)
     {
-        _cfg = cfg; _adb = adb; _log = log; _outputFactory = output;
+        _cfg = cfg;
+        _adb = adb;
+        _mediaHub = mediaHub;
+        _log = log;
+        _outputFactory = output;
+        _consumerActive = consumerActive ?? DefaultConsumerActive;
+        _audioProc = new PhoneMicAudioProcessor(denoiser)
+        {
+            NoiseSuppression = cfg.Get().PhoneMic.NoiseSuppression,
+        };
         Buffer.Muted = cfg.Get().PhoneMic.StartMuted;
+        if (_mediaHub is not null)
+            _mediaHub.AudioPacketReceived += OnNativeAudioPacket;
+    }
+
+    internal static string? PairedCaptureNeedle(string? renderEndpoint)
+    {
+        var ep = (renderEndpoint ?? "").Trim();
+        if (ep.Length == 0 || ep.Equals("auto", StringComparison.OrdinalIgnoreCase)) return null;
+        if (ep.Contains("CABLE Input", StringComparison.OrdinalIgnoreCase)) return "CABLE Output";
+        var open = ep.LastIndexOf('(');
+        var close = ep.LastIndexOf(')');
+        if (open >= 0 && close > open + 1)
+        {
+            var inner = ep[(open + 1)..close].Trim();
+            if (inner.Length > 0) return inner;
+        }
+        return ep;
+    }
+
+    private static bool DefaultConsumerActive(PhoneMicConfig c)
+    {
+#if WINDOWS
+        try
+        {
+            using var en = new NAudio.CoreAudioApi.MMDeviceEnumerator();
+            using var all = en.EnumerateAudioEndPoints(NAudio.CoreAudioApi.DataFlow.Capture, NAudio.CoreAudioApi.DeviceState.Active);
+            var needle = PairedCaptureNeedle(c.Endpoint);
+            var matchedAnyDevice = false;
+            var anyCaptureActive = false;
+            foreach (var d in all)
+            using (d)
+            {
+                var isPaired = needle is not null
+                    ? d.FriendlyName.Contains(needle, StringComparison.OrdinalIgnoreCase)
+                    : (d.FriendlyName.Contains("CABLE Output", StringComparison.OrdinalIgnoreCase)
+                       || d.FriendlyName.Contains("Steam Streaming Microphone", StringComparison.OrdinalIgnoreCase)
+                       || d.FriendlyName.Contains("Virtual Mic for AudioRelay", StringComparison.OrdinalIgnoreCase));
+                if (isPaired) matchedAnyDevice = true;
+                try
+                {
+                    var list = d.AudioSessionManager.Sessions;
+                    for (var i = 0; i < list.Count; i++)
+                    using (var s = list[i])
+                    {
+                        try
+                        {
+                            if (s.State != NAudio.CoreAudioApi.Interfaces.AudioSessionState.AudioSessionStateActive) continue;
+                            if (isPaired) return true;
+                            anyCaptureActive = true;
+                        }
+                        catch (System.Runtime.InteropServices.COMException) { }
+                    }
+                }
+                catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException) { }
+            }
+            return !matchedAnyDevice && anyCaptureActive;
+        }
+        catch { return false; }
+#else
+        return true;
+#endif
     }
 
     private static Func<string, int, PcmJitterBuffer, IPcmOutput>? DefaultOutput()
@@ -50,40 +127,58 @@ public sealed class PhoneMic : BackgroundService
 #if WINDOWS
         return (name, latency, buffer) => new WasapiPcmOutput(name, latency, buffer);
 #else
-        // the name is not looked for: the microphone is made here, under its own name
         return OperatingSystem.IsLinux() ? (_, latency, buffer) => new PipeWireMic(latency, buffer) : null;
 #endif
     }
 
-    // ------------------------------------------------------------ state for the phone and the settings page
+    // ------------------------------------------------------------ state
     private volatile string _state = "off";
     private volatile string? _problem;
     private volatile string? _outputDevice;
     private volatile string? _outputProblem;
-    /// <summary>The adb serial of the phone being recorded (or reconnected to); null while no phone is.</summary>
+    private volatile bool _demanded;
     private volatile string? _captured;
-    private long _liveSince, _lostAt;
+    private volatile string _transport = "native"; // "native", "scrcpy"
+    private volatile string _codec = "opus";       // "opus", "pcm", "raw"
+    private long _liveSince, _lostAt, _lastDemandAt, _demandStartedAt, _lastNativeAudioAt, _lastStartupMs = -1;
     public int Reconnects { get; private set; }
-    /// <summary>How long the last reconnect took, from losing the stream to audio again (ms), or -1.</summary>
     public long LastRecoveryMs { get; private set; } = -1;
 
-    /// <summary>off, waiting (no phone), connecting, live or error.</summary>
     public string State => _state;
+    public string? OutputDevice => _outputDevice;
     public bool Muted => Buffer.Muted;
+    public bool InUse => _demanded;
+    public bool NoiseSuppression => _audioProc.NoiseSuppression;
+    public bool DenoiserAvailable => _audioProc.DenoiserAvailable;
 
     public bool Toggle()
     {
         Buffer.Muted = !Buffer.Muted;
         _log.LogInformation("phone mic {State}", Buffer.Muted ? "muted" : "unmuted");
+        StateSignal.Poke();
         return Buffer.Muted;
     }
 
-    public void SetMuted(bool muted) => Buffer.Muted = muted;
+    public void SetMuted(bool muted)
+    {
+        Buffer.Muted = muted;
+        StateSignal.Poke();
+    }
 
-    /// <summary>The state in a few words (settings page, phone).</summary>
+    public bool SetNoiseSuppression(bool? on)
+    {
+        var next = on ?? !_audioProc.NoiseSuppression;
+        _audioProc.NoiseSuppression = next;
+        _cfg.SetPhoneMicNoiseSuppression(next);
+        _log.LogInformation("phone mic RNNoise {State}", next ? "on" : "off");
+        StateSignal.Poke();
+        return next;
+    }
+
     public string StateText => _state switch
     {
         "off" => "Off",
+        "standby" => "Standby",
         "waiting" => "No phone",
         "connecting" => "Connecting…",
         "error" => "Error",
@@ -93,43 +188,41 @@ public sealed class PhoneMic : BackgroundService
 
     public bool Enabled => _cfg.Get().PhoneMic.Enabled && _outputFactory is not null;
 
-    /// <summary>What a key says when the mic can't be switched on yet; the phone shows it as it is.</summary>
     internal const string SetupHint = "Set up the phone mic in Settings first";
 
-    /// <summary>
-    /// Switches the setting on or off (null: the other one) and saves it; the capture loop follows within a second.
-    /// Returns an error message or null. It is not switched on before Set up in Settings has fetched what it needs.
-    /// </summary>
     public string? SetEnabled(bool? on)
     {
         var c = _cfg.Get().PhoneMic;
-        var next = on ?? !c.Enabled; // decided once: what is checked here is what is saved
+        var next = on ?? !c.Enabled;
         if (next)
         {
             if (_outputFactory is null) return "The phone mic works on Windows and Linux only";
-            if (ServerFile(c) is not { } file || !File.Exists(file)) return SetupHint;
+            if (_mediaHub is null && (ServerFile(c) is not { } file || !File.Exists(file))) return SetupHint;
         }
         return _cfg.SetPhoneMic(next);
     }
 
-    /// <summary>Loudest recent level in dBFS (-90 for silence), from what was played in the last second or two.</summary>
     public int LevelDb => Buffer.HeldPeak is var p and > 0 ? (int)Math.Round(Math.Max(-90, 20 * Math.Log10(p))) : -90;
 
-    /// <summary>
-    /// What the phone's /api/state carries (null while the mic is off): enough for a Custom HTML widget.
-    /// <paramref name="captured"/>: the asking phone is the one whose mic is recorded (see <see cref="IsCaptured"/>).
-    /// Only that phone is told to hold its Bluetooth headset's call link; another phone on the agent keeps its music.
-    /// </summary>
     public object? PhoneState(bool captured = false) => !Enabled ? null : new
     {
         state = _state,
         text = StateText,
         muted = Buffer.Muted,
-        // the PhoneBox app holds the Bluetooth headset's call link while this is on and the mic is not muted
         bluetooth = _cfg.Get().PhoneMic.Bluetooth && captured,
         live = _state == "live" && _outputDevice is not null,
+        inUse = _demanded,
+        onDemand = _cfg.Get().PhoneMic.OnDemand,
+        noiseSuppression = _audioProc.NoiseSuppression,
+        denoiserAvailable = _audioProc.DenoiserAvailable,
+        codec = _codec,
+        transport = _transport,
+        route = _mediaHub?.ActiveRoute ?? "adb",
+        startupMs = Interlocked.Read(ref _lastStartupMs),
         level = LevelDb,
+        peak = Math.Round(Buffer.Peak, 3),
         output = _outputDevice,
+        problem = _problem ?? _outputProblem,
         reconnects = Reconnects,
         recoveryMs = LastRecoveryMs,
     };
@@ -137,6 +230,15 @@ public sealed class PhoneMic : BackgroundService
     public object Snapshot() => new
     {
         enabled = _cfg.Get().PhoneMic.Enabled,
+        onDemand = _cfg.Get().PhoneMic.OnDemand,
+        inUse = _demanded,
+        noiseSuppression = _audioProc.NoiseSuppression,
+        denoiserAvailable = _audioProc.DenoiserAvailable,
+        codec = _codec,
+        transport = _transport,
+        route = _mediaHub?.ActiveRoute ?? "adb",
+        startupMs = Interlocked.Read(ref _lastStartupMs),
+        driftRatio = Math.Round(Buffer.CurrentRateRatio, 5),
         level = LevelDb,
         state = _state,
         text = StateText,
@@ -153,66 +255,198 @@ public sealed class PhoneMic : BackgroundService
         liveForS = _state == "live" ? (Environment.TickCount64 - Interlocked.Read(ref _liveSince)) / 1000 : 0,
     };
 
-    /// <summary>Whether one of <paramref name="serials"/> is the phone being recorded. Unknown (no serials) is no.</summary>
     public bool IsCaptured(IReadOnlyCollection<string>? serials) =>
         _captured is { } serial && serials is not null && serials.Contains(serial, StringComparer.Ordinal);
 
-    /// <summary>Tests: the phone the capture loop picked, without running a session.</summary>
     internal void CaptureForTest(string? serial) => _captured = serial;
 
     private void SetState(string state, string? problem = null)
     {
-        // no phone is recorded any more: none should keep its headset's call link
-        if (state is "off" or "waiting") _captured = null;
+        if (state is "off" or "standby" or "waiting") _captured = null;
         if (state == _state && problem == _problem) return;
         _state = state; _problem = problem;
         if (problem is not null) _log.LogWarning("phone mic: {State}: {Problem}", state, problem);
+        StateSignal.Poke();
     }
 
-    // ------------------------------------------------------------ the loops
+    internal bool UpdateDemand(PhoneMicConfig c, long? nowMs = null)
+    {
+        var now = nowMs ?? Environment.TickCount64;
+        var active = c.Enabled && (!c.OnDemand || _consumerActive(c));
+        if (active) Interlocked.Exchange(ref _lastDemandAt, now);
+        if (active != _demanded)
+        {
+            _demanded = active;
+            if (active)
+            {
+                Interlocked.Exchange(ref _demandStartedAt, now);
+                Interlocked.Exchange(ref _lastStartupMs, -1);
+            }
+            WakeOutput();
+            WakeLoop();
+            StateSignal.Poke();
+        }
+        return active;
+    }
+
+    internal bool ShouldHoldSession(PhoneMicConfig c, long? nowMs = null)
+    {
+        if (!c.Enabled) return false;
+        if (!c.OnDemand) return true;
+        if (_demanded) return true;
+        var last = Interlocked.Read(ref _lastDemandAt);
+        if (last == 0) return false;
+        var now = nowMs ?? Environment.TickCount64;
+        return now - last < Math.Clamp(c.IdleReleaseSec, 1, 60) * 1000L;
+    }
+
+    private void WakeOutput()
+    {
+        try { _outputWake.Release(); } catch (SemaphoreFullException) { }
+    }
+
+    private void WakeLoop()
+    {
+        try { _loopWake.Release(); } catch (SemaphoreFullException) { }
+    }
+
+    /// <summary>Native WebSocket ingest: Opus or PCM16 -> optional RNNoise -> adaptive drift-compensating jitter buffer.</summary>
+    private void OnNativeAudioPacket(MediaPacketHeader hdr, ReadOnlyMemory<byte> payload)
+    {
+        var c = _cfg.Get().PhoneMic;
+        if (!c.Enabled || (c.OnDemand && !ShouldHoldSession(c))) return;
+
+        _audioProc.NoiseSuppression = c.NoiseSuppression;
+        try
+        {
+            int samples = hdr.Kind == MediaPacketKind.AudioOpus
+                ? _audioProc.DecodeOpus(payload.Span, hdr.IsStereoAudio, hdr.AudioFrameSamples, pcm => Buffer.Write(pcm))
+                : _audioProc.ProcessRawPcm(payload.Span, hdr.IsStereoAudio, pcm => Buffer.Write(pcm));
+
+            if (samples <= 0) return;
+
+            var now = Environment.TickCount64;
+            Interlocked.Exchange(ref _lastNativeAudioAt, now);
+            _transport = "native";
+            _codec = hdr.Kind == MediaPacketKind.AudioOpus ? "opus" : "pcm";
+
+            if (_state != "live")
+            {
+                var startAt = Interlocked.Read(ref _demandStartedAt);
+                var startupMs = startAt > 0 ? Math.Max(1, now - startAt) : 0;
+                Interlocked.Exchange(ref _lastStartupMs, startupMs);
+                Interlocked.Exchange(ref _liveSince, now);
+                SetState("live");
+                WakeOutput();
+                _log.LogInformation("phone mic: native {Codec} live via {Route} in {Ms} ms (RNNoise={Rn})",
+                    _codec, _mediaHub?.ActiveRoute ?? "ws", startupMs, _audioProc.NoiseSuppression);
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.LogDebug("phone mic: native decode error: {Msg}", ex.Message);
+        }
+    }
+
+    // ------------------------------------------------------------ loops
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        if (_outputFactory is null) { SetState("off", null); return; } // not on this platform
+        if (_outputFactory is null) { SetState("off", null); return; }
         var output = Task.Run(() => OutputLoop(ct), ct);
         var failures = 0;
-        var refused = 0; // answers in a row that the phone can't capture audio
+        var refused = 0;
+
         while (!ct.IsCancellationRequested)
         {
             var c = _cfg.Get().PhoneMic;
+            _audioProc.NoiseSuppression = c.NoiseSuppression;
+
             if (!c.Enabled)
             {
-                // a later session after turning it back on is a first connection, not a reconnect
+                if (_demanded) { _demanded = false; StateSignal.Poke(); }
+                Interlocked.Exchange(ref _lastDemandAt, 0);
+                _mediaHub?.UpdateMicDemand(false, ScrcpyAudio.EffectiveSource(c));
                 SetState("off"); failures = 0; refused = 0; Interlocked.Exchange(ref _lostAt, 0);
-                await Delay(1000, ct);
+                await WaitLoop(500, ct);
                 continue;
             }
-            if (AdbReverse.SessionEnding) { await Delay(2000, ct); continue; }
+            if (AdbReverse.SessionEnding) { await WaitLoop(1000, ct); continue; }
+
+            UpdateDemand(c);
+            if (c.OnDemand && !ShouldHoldSession(c))
+            {
+                if (_state != "standby")
+                {
+                    Buffer.Clear();
+                    _audioProc.Reset();
+                    _mediaHub?.UpdateMicDemand(false, ScrcpyAudio.EffectiveSource(c));
+                    SetState("standby");
+                    WakeOutput();
+                    MemoryTrimmer.RequestTrim(1500);
+                    _log.LogInformation("phone mic: standby (no PC app using virtual mic; phone mic hardware off)");
+                }
+                failures = 0; refused = 0; Interlocked.Exchange(ref _lostAt, 0);
+                await WaitLoop(DemandPollMs, ct);
+                continue;
+            }
+
+            // Demand is active! Push immediate wake to native Android app over SSE + active WebSocket.
+            var source = ScrcpyAudio.EffectiveSource(c);
+            _mediaHub?.UpdateMicDemand(true, source);
+            WakeOutput();
+
+            var now = Environment.TickCount64;
+            var nativeFresh = now - Interlocked.Read(ref _lastNativeAudioAt) <= 2000;
+            if (nativeFresh)
+            {
+                await WaitLoop(DemandPollMs, ct);
+                continue;
+            }
+
+            // Give the native Android app up to 2.0 s to connect & stream Opus before trying scrcpy-server ADB fallback.
+            if (_mediaHub is not null)
+            {
+                var started = Interlocked.Read(ref _demandStartedAt);
+                if (started == 0) Interlocked.Exchange(ref _demandStartedAt, now);
+                if (_mediaHub.IsConnected || now - Interlocked.Read(ref _demandStartedAt) < 2000)
+                {
+                    if (_state is "standby" or "off" or "waiting") SetState("connecting");
+                    await WaitLoop(DemandPollMs, ct);
+                    continue;
+                }
+            }
+
+            // Fallback path: scrcpy-server 5.0.1 over ADB (only when native Android app isn't connected).
             string? adb, serial;
             try
             {
                 adb = AdbReverse.FindAdb(_cfg.Get().AdbPath);
                 serial = _adb?.DeviceList.FirstOrDefault();
+                if (serial is null && adb is not null && _adb is not null)
+                    serial = await ResolveWirelessSerialAsync(adb, ct);
             }
             catch (Exception ex)
             {
                 SetState("error", ex.Message);
-                await Delay(5000, ct);
+                await WaitLoop(2000, ct);
                 continue;
             }
-            if (adb is null || serial is null)
+
+            if (adb is null || serial is null || ServerFile(c) is null)
             {
-                SetState("waiting", adb is null ? "adb not found" : null);
-                await Delay(700, ct);
+                SetState("connecting", _mediaHub is not null ? "Waiting for PhoneBox app (USB or Wi-Fi)…" : (adb is null ? "adb not found" : null));
+                await WaitLoop(400, ct);
                 continue;
             }
+
             var liveMs = -1L;
             _captured = serial;
+            _transport = "scrcpy";
+            _codec = "raw";
             try { liveMs = await RunSession(adb, serial, c, ct); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
             catch (PhoneMicUnsupportedException ex)
             {
-                // The same answer covers a source that is only busy for a moment (another app recording) and a phone
-                // that can't capture at all (Android 10 and older): the first retry comes soon, later ones once a minute.
                 var wait = RefusedWaitMs(++refused);
                 SetState("error", ex.Message + (wait < UnsupportedRetryMs
                     ? $" Trying again in {wait / 1000} s."
@@ -223,58 +457,50 @@ public sealed class PhoneMic : BackgroundService
             }
             catch (Exception ex) { SetState("error", ex.Message); }
             Buffer.Clear();
+            var after = _cfg.Get().PhoneMic;
+            if (!after.Enabled || (after.OnDemand && !ShouldHoldSession(after)))
+            {
+                _mediaHub?.UpdateMicDemand(false, ScrcpyAudio.EffectiveSource(after));
+                SetState(after.Enabled ? "standby" : "off");
+                failures = 0; refused = 0; Interlocked.Exchange(ref _lostAt, 0);
+                continue;
+            }
             if (_state == "live") SetState("connecting");
-            // recovery is timed from the first loss, across the failed attempts that may follow it
             if (liveMs >= 0 || Interlocked.Read(ref _lostAt) == 0) Interlocked.Exchange(ref _lostAt, Environment.TickCount64);
             if (liveMs >= 0) refused = 0;
             failures = NextFailures(failures, liveMs);
-            if (failures >= 3) ForgetPhone(serial); // its copy of the server may be gone (phone reset, storage cleared)
-            await Delay(RetryDelayMs(failures), ct);
+            if (failures >= 3) ForgetPhone(serial);
+            await WaitLoop(RetryDelayMs(failures), ct);
         }
         try { await output; } catch (OperationCanceledException) { }
     }
 
-    /// <summary>A stream must play this long before a loss counts as a fresh start (and retries at once again).</summary>
     internal const long MinLiveMs = 2000;
     internal const int UnsupportedRetryMs = 60_000;
     internal const int BusyRetryMs = 5000;
 
-    /// <summary>Pause after the phone's <paramref name="times"/>-th refusal in a row: short once (a busy source), then a minute.</summary>
     internal static int RefusedWaitMs(int times) => times <= 1 ? BusyRetryMs : UnsupportedRetryMs;
-
-    /// <summary>
-    /// The failure count after a session that played for <paramref name="liveMs"/> (-1: never played). Only a stream
-    /// that ran for a while resets it: a server that sends its header and dies counts as a failure, so it backs off.
-    /// </summary>
     internal static int NextFailures(int failures, long liveMs) => liveMs >= MinLiveMs ? 0 : failures + 1;
-
-    /// <summary>
-    /// Pause before the next try. Other tools that use scrcpy on the same phone (a phone-webcam app, for example) may
-    /// stop every scrcpy server on it when they start their own, ours included, and then wait a few seconds before
-    /// starting theirs: starting again at once lands in that pause, where nothing stops it a second time. Such a tool
-    /// can sweep once or twice more while it reconnects, so the first few retries stay quick too; a server that keeps
-    /// failing backs off to 5 s.
-    /// </summary>
     internal static int RetryDelayMs(int failures) =>
         failures == 0 ? 50 : failures <= 6 ? 100 : Math.Min(5000, 100 << Math.Min(failures - 6, 6));
 
-    /// <summary>Waits up to <paramref name="ms"/>, ending early when the mic is turned off, its settings change or the phone does.</summary>
     private async Task WaitUnlessChanged(int ms, string serial, PhoneMicConfig c, CancellationToken ct)
     {
-        for (var waited = 0; waited < ms && !ct.IsCancellationRequested; waited += 1000)
+        for (var waited = 0; waited < ms && !ct.IsCancellationRequested; waited += 500)
         {
-            await Delay(1000, ct);
+            await WaitLoop(500, ct);
+            if (Environment.TickCount64 - Interlocked.Read(ref _lastNativeAudioAt) <= 1500) return;
             var now = _cfg.Get().PhoneMic;
-            if (!now.Enabled || ScrcpyAudio.EffectiveSource(now) != ScrcpyAudio.EffectiveSource(c) || _adb?.DeviceList.FirstOrDefault() != serial) return;
+            var usbSerial = _adb?.DeviceList.FirstOrDefault();
+            if (!now.Enabled || ScrcpyAudio.EffectiveSource(now) != ScrcpyAudio.EffectiveSource(c) || (usbSerial is not null && usbSerial != serial)) return;
         }
     }
 
-    private static async Task Delay(int ms, CancellationToken ct)
+    private async Task WaitLoop(int ms, CancellationToken ct)
     {
-        try { await Task.Delay(ms, ct); } catch (OperationCanceledException) { }
+        try { await _loopWake.WaitAsync(ms, ct); } catch (OperationCanceledException) { }
     }
 
-    /// <summary>The playback device to look for; on Linux the microphone the agent makes, whatever is configured.</summary>
     internal static string OutputName(PhoneMicConfig c) =>
 #if WINDOWS
         (c.Endpoint ?? "").Trim();
@@ -282,7 +508,7 @@ public sealed class PhoneMic : BackgroundService
         OperatingSystem.IsLinux() ? PipeWireMic.Name : (c.Endpoint ?? "").Trim();
 #endif
 
-    /// <summary>Keeps one output open on the configured device while the mic is on; reopens it when it faults.</summary>
+    /// <summary>Event-woken WASAPI output loop: opens immediately when demand fires (0 ms polling lag).</summary>
     private async Task OutputLoop(CancellationToken ct)
     {
         IPcmOutput? output = null;
@@ -292,12 +518,17 @@ public sealed class PhoneMic : BackgroundService
         {
             while (!ct.IsCancellationRequested)
             {
-                // each pass on its own: a COM error from a device that was just removed must not end playback for good
                 try
                 {
                     var c = _cfg.Get().PhoneMic;
-                    Buffer.Configure(c.LatencyMs, c.MaxBufferMs, c.Gain);
-                    var want = c.Enabled ? OutputName(c) : "";
+                    var isWifi = string.Equals(_mediaHub?.ActiveRoute, "wifi", StringComparison.OrdinalIgnoreCase);
+                    // On Wi-Fi (especially while 3.5 Mbps video shares the radio), give the jitter buffer enough
+                    // headroom above one WASAPI pull chunk so bursts are absorbed smoothly via drift compensation
+                    // with zero underruns and zero hard drops. On USB, stay razor-tight at configured LatencyMs.
+                    var bufTarget = isWifi ? Math.Max(c.LatencyMs, 60) : c.LatencyMs;
+                    var bufMax = isWifi ? Math.Max(c.MaxBufferMs, 260) : Math.Max(c.MaxBufferMs, bufTarget * 3);
+                    Buffer.Configure(bufTarget, bufMax, c.Gain);
+                    var want = c.Enabled && (!c.OnDemand || ShouldHoldSession(c)) ? OutputName(c) : "";
                     if (output is not null && (output.Faulted || want != name || c.LatencyMs != latency))
                     {
                         if (output.Faulted) _log.LogWarning("phone mic: playback on {Device} stopped; reopening", output.DeviceName);
@@ -307,10 +538,11 @@ public sealed class PhoneMic : BackgroundService
                     }
                     if (output is null && want.Length > 0)
                     {
-                        output = _outputFactory!(want, Math.Clamp(c.LatencyMs, 10, 500), Buffer);
+                        var wasapiLat = Math.Clamp(Math.Min(c.LatencyMs, 25), 15, 200);
+                        output = _outputFactory!(want, wasapiLat, Buffer);
                         name = want; latency = c.LatencyMs;
                         _outputDevice = output.DeviceName; _outputProblem = null;
-                        _log.LogInformation("phone mic: playing into {Device}", output.DeviceName);
+                        _log.LogInformation("phone mic: playing into {Device} ({Ms} ms jitter target, {WMs} ms WASAPI)", output.DeviceName, bufTarget, wasapiLat);
                     }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -320,7 +552,8 @@ public sealed class PhoneMic : BackgroundService
                     if (output is not null) { try { output.Dispose(); } catch { } output = null; }
                     _outputDevice = null;
                 }
-                await Delay(output is null ? 3000 : 1000, ct);
+                var waitMs = output is null ? 500 : 350;
+                try { await _outputWake.WaitAsync(waitMs, ct); } catch (OperationCanceledException) { break; }
             }
         }
         finally
@@ -330,7 +563,6 @@ public sealed class PhoneMic : BackgroundService
         }
     }
 
-    /// <summary>One server run: push if needed, start, connect, stream until it ends. How long audio flowed (ms), or -1.</summary>
     private async Task<long> RunSession(string adb, string serial, PhoneMicConfig c, CancellationToken ct)
     {
         var source = ScrcpyAudio.EffectiveSource(c);
@@ -355,50 +587,54 @@ public sealed class PhoneMic : BackgroundService
             var lost = Interlocked.Exchange(ref _lostAt, 0);
             if (lost != 0) { LastRecoveryMs = Environment.TickCount64 - lost; Reconnects++; }
             Interlocked.Exchange(ref _liveSince, Environment.TickCount64);
+            Interlocked.Exchange(ref _lastStartupMs, Environment.TickCount64 - started);
             SetState("live");
-            _log.LogInformation("phone mic: live from {Device} ({Source}) after {Ms} ms{Recovery}", device, source,
-                Environment.TickCount64 - started, lost != 0 ? $", {LastRecoveryMs} ms after the stream was lost" : "");
+            _log.LogInformation("phone mic: scrcpy fallback live from {Device} ({Source}) after {Ms} ms", device, source,
+                Environment.TickCount64 - started);
 
             var header = new byte[ScrcpyAudio.HeaderLength];
             var payload = new byte[64 * 1024];
-            // packets arrive about 50 times a second: the settings (a lock and a file check each time) are looked at once
-            // a second, so turning the mic off or changing its source still ends this stream within a second
             var checkedAt = Environment.TickCount64;
             while (!ct.IsCancellationRequested)
             {
+                // Yield immediately if the native Android WebSocket came online.
+                if (Environment.TickCount64 - Interlocked.Read(ref _lastNativeAudioAt) <= 1500) break;
+
                 if (Environment.TickCount64 - checkedAt >= ConfigCheckMs)
                 {
                     checkedAt = Environment.TickCount64;
                     var now = _cfg.Get().PhoneMic;
-                    // and another phone chosen in Settings › Phone connection: this one's stream ends, the loop starts that one
-                    if (!now.Enabled || ScrcpyAudio.EffectiveSource(now) != ScrcpyAudio.EffectiveSource(c) || _adb?.DeviceList.FirstOrDefault() != serial) break;
+                    _audioProc.NoiseSuppression = now.NoiseSuppression;
+                    UpdateDemand(now);
+                    var usbSerial = _adb?.DeviceList.FirstOrDefault();
+                    if (!now.Enabled || (now.OnDemand && !ShouldHoldSession(now)) || ScrcpyAudio.EffectiveSource(now) != ScrcpyAudio.EffectiveSource(c) || (usbSerial is not null && usbSerial != serial)) break;
                 }
-                if (!await ReadExactly(stream, header, ct, eofOk: true)) { _log.LogInformation("phone mic: the stream ended"); break; }
+                if (!await ReadExactly(stream, header, ct, eofOk: true)) break;
                 var h = ScrcpyAudio.ParseHeader(header);
                 if (h.Length > payload.Length) payload = new byte[h.Length];
                 await ReadExactly(stream, payload.AsMemory(0, h.Length), ct);
-                if (!h.Config) Buffer.Write(payload.AsSpan(0, h.Length));
+                if (!h.Config)
+                {
+                    if (_audioProc.NoiseSuppression && _audioProc.DenoiserAvailable)
+                        _audioProc.ProcessRawPcm(payload.AsSpan(0, h.Length), stereo: true, pcm => Buffer.Write(pcm));
+                    else
+                        Buffer.Write(payload.AsSpan(0, h.Length));
+                }
             }
             return LiveFor();
         }
         catch (IOException) when (_state == "live")
         {
-            _log.LogInformation("phone mic: the stream was cut (phone unplugged, or another tool stopped the server)");
             return LiveFor();
         }
         finally
         {
             if (server is not null)
             {
-                // The local "adb shell" is never killed: ending a live one is what left the adb server hung here (every
-                // adb command, other tools' too, then waits forever). The socket is closed by now, so the phone's server
-                // ends on its next write and the shell with it; one that never accepted is ended on the phone. A shell
-                // that still hasn't ended is left to finish by itself: only our handle to it is released.
                 if (!await Exited(server, 1500))
                 {
                     try { await AdbReverse.Adb(adb, $"-s {serial} shell pkill -f '[s]cid={scid:x8}'", CancellationToken.None, anyExit: true); } catch { }
-                    if (!await Exited(server, 3000))
-                        _log.LogInformation("phone mic: the adb shell is still ending; leaving it to finish by itself");
+                    await Exited(server, 3000);
                 }
                 server.Dispose();
             }
@@ -422,7 +658,7 @@ public sealed class PhoneMic : BackgroundService
 
     private Process StartServer(string adb, string serial, int scid, string source)
     {
-        ToolProcess.RefuseAdbWhileSessionEnds(adb); // started here without ToolProcess, which would have checked
+        ToolProcess.RefuseAdbWhileSessionEnds(adb);
         var psi = new ProcessStartInfo(adb)
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
@@ -430,25 +666,10 @@ public sealed class PhoneMic : BackgroundService
         };
         foreach (var a in new[] { "-s", serial, "shell", ScrcpyAudio.ServerCommand(scid, source) }) psi.ArgumentList.Add(a);
         var p = Process.Start(psi) ?? throw new IOException("could not start adb");
-        // not in the agent's JobObject (see RunSession's cleanup): if the agent dies, its socket closes, the phone's
-        // server stops on its next write and this shell ends by itself
-        void Log(string? line)
-        {
-            if (string.IsNullOrWhiteSpace(line)) return;
-            if (line.Contains("ERROR", StringComparison.Ordinal) || line.Contains("Exception", StringComparison.Ordinal))
-                _log.LogWarning("phone mic server: {Line}", line.Trim());
-            else _log.LogDebug("phone mic server: {Line}", line.Trim());
-        }
-        p.OutputDataReceived += (_, e) => Log(e.Data);
-        p.ErrorDataReceived += (_, e) => Log(e.Data);
         p.BeginOutputReadLine(); p.BeginErrorReadLine();
         return p;
     }
 
-    /// <summary>
-    /// adb accepts a forward at once and closes it when nothing listens on the phone yet, so a connection counts only
-    /// once the server's dummy byte arrives.
-    /// </summary>
     private static async Task<Socket> Connect(int port, Process server, CancellationToken ct)
     {
         var deadline = Environment.TickCount64 + 8000;
@@ -462,17 +683,16 @@ public sealed class PhoneMic : BackgroundService
             {
                 await socket.ConnectAsync(new IPEndPoint(IPAddress.Loopback, port), ct);
                 using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                wait.CancelAfter(1500);
+                wait.CancelAfter(1200);
                 if (await socket.ReceiveAsync(one, SocketFlags.None, wait.Token) == 1) return socket;
             }
             catch (Exception ex) when (ex is SocketException or OperationCanceledException && !ct.IsCancellationRequested) { }
             socket.Dispose();
             if (Environment.TickCount64 > deadline) throw new IOException("the phone's scrcpy server did not answer");
-            await Task.Delay(100, ct);
+            await Task.Delay(50, ct);
         }
     }
 
-    /// <summary>Reads exactly the buffer; false on a clean end before the first byte when <paramref name="eofOk"/>.</summary>
     private static async Task<bool> ReadExactly(Stream stream, Memory<byte> buffer, CancellationToken ct, bool eofOk = false)
     {
         var read = 0;
@@ -493,8 +713,6 @@ public sealed class PhoneMic : BackgroundService
         return true;
     }
 
-    // ------------------------------------------------------------ the server file
-    /// <summary>The local scrcpy-server: the configured file, else "scrcpy-server" next to the agent or the config.</summary>
     internal string? ServerFile(PhoneMicConfig c) =>
         !string.IsNullOrWhiteSpace(c.ServerPath) ? c.ServerPath
             : new[] { PhoneDeviceSetup.ManagedServerPath(_cfg), Path.Combine(AppContext.BaseDirectory, "scrcpy-server"), Path.Combine(Path.GetDirectoryName(_cfg.Path) ?? "", "scrcpy-server") }
@@ -511,7 +729,7 @@ public sealed class PhoneMic : BackgroundService
         if (_pushed.Contains(serial)) return;
         var path = ServerFile(c);
         if (path is null || !File.Exists(path))
-            throw new FileNotFoundException("scrcpy-server 5.0.1 not found: press Set up in the phone mic settings");
+            throw new FileNotFoundException("scrcpy-server 5.0.1 not found");
         var info = new FileInfo(path);
         var key = $"{info.FullName}|{info.Length}|{info.LastWriteTimeUtc.Ticks}";
         if (_verifiedServer != key)
@@ -526,11 +744,40 @@ public sealed class PhoneMic : BackgroundService
             foreach (var a in new[] { "-s", serial, "push", path, ScrcpyAudio.RemotePath }) psi.ArgumentList.Add(a);
             var r = await ToolProcess.RunAsync(psi, TimeSpan.FromSeconds(30), ct);
             if (r.ExitCode != 0) throw new IOException("could not copy scrcpy-server to the phone");
-            _log.LogInformation("phone mic: scrcpy-server copied to {Device}", serial);
         }
         _pushed.Add(serial);
     }
 
-    /// <summary>The phone was unplugged or replaced: check its copy again next time.</summary>
     internal void ForgetPhone(string serial) => _pushed.Remove(serial);
+
+    private static async Task<string?> ResolveWirelessSerialAsync(string adb, CancellationToken ct)
+    {
+        try
+        {
+            var outText = await AdbReverse.Adb(adb, "devices", ct, anyExit: true);
+            string? fallback = null;
+            foreach (var raw in outText.Split('\n'))
+            {
+                var line = raw.Trim();
+                if (line.Length == 0 || line.StartsWith("List of", StringComparison.OrdinalIgnoreCase)) continue;
+                var parts = line.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 2 && parts[1] == "device")
+                {
+                    if (!parts[0].Contains("._adb-tls-", StringComparison.Ordinal)) return parts[0];
+                    fallback ??= parts[0];
+                }
+            }
+            return fallback;
+        }
+        catch { return null; }
+    }
+
+    public override void Dispose()
+    {
+        if (_mediaHub is not null) _mediaHub.AudioPacketReceived -= OnNativeAudioPacket;
+        _audioProc.Dispose();
+        _outputWake.Dispose();
+        _loopWake.Dispose();
+        base.Dispose();
+    }
 }

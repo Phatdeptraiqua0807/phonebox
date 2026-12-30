@@ -82,9 +82,15 @@ public sealed partial class LyricsService : IDisposable
     /// for a Smart Stack card) must be a Synced lyrics widget on an enabled page this phone shows, with "Look up lyrics on
     /// LRCLIB" explicitly turned on, or a media widget with its "Look up lyrics on LRCLIB" option on. Another widget's option does not count.
     /// </summary>
-    public bool Wanted(string? deviceId, string? widget) =>
-        PanelWidgets.Find(_config.Get(), deviceId, widget, "lyrics")?.Bool("lookup") == true
-        || PanelWidgets.Find(_config.Get(), deviceId, widget, "media")?.Bool("lyrics") == true;
+    public bool Wanted(string? deviceId, string? widget)
+    {
+        var cfg = _config.Get();
+        return PanelWidgets.Find(cfg, deviceId, widget, "lyrics")?.Bool("lookup") == true
+            || (PanelWidgets.Find(cfg, deviceId, widget, "media") is { } media
+                && (media.Bool("lyrics") == true
+                    || (string.Equals(cfg.Display.Theme, "fluent", StringComparison.OrdinalIgnoreCase) && media.Bool("lyrics") != false)))
+            || (PanelWidgets.Find(cfg, deviceId, widget, "fluent-home") is { } fh && fh.Bool("lyrics") != false);
+    }
 
     /// <summary>
     /// Whether the widget also asks for Traditional Chinese searches when the searches as the player named the track

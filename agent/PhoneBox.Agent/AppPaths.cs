@@ -180,7 +180,27 @@ public static class AppPaths
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    public static Stream? Resource(string name) => Assembly.GetExecutingAssembly().GetManifestResourceStream(name);
+    public static Stream? Resource(string name)
+    {
+        var embedded = Assembly.GetExecutingAssembly().GetManifestResourceStream(name);
+        if (embedded is not null) return embedded;
+
+        // www/ panel assets are deployed alongside the binary rather than embedded (~14 MB RAM savings)
+        // and opened on demand only when Settings live preview or browser panel requests them.
+        if (name.StartsWith("www/", StringComparison.Ordinal))
+        {
+            var rel = name.Replace('/', Path.DirectorySeparatorChar);
+            if (rel.Contains("..", StringComparison.Ordinal)) return null;
+            var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "www"));
+            var full = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, rel));
+            if (full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) && File.Exists(full))
+            {
+                try { return new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read); }
+                catch (IOException) { return null; }
+            }
+        }
+        return null;
+    }
 
     /// <summary>Neutral working directory for child processes, so they never lock the install folder.</summary>
     public static string NeutralCwd => Path.GetTempPath();

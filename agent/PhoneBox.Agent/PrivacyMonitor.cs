@@ -103,11 +103,16 @@ public sealed class PrivacyMonitor(ILogger<PrivacyMonitor> log, ConfigStore? con
                         mic is not null || old is { Mic: true }, camera is not null || old is { Camera: true }, mic?.At ?? old?.MicAt ?? 0, camera?.At ?? old?.CameraAt ?? 0);
                     _reading = now;
                     var line = $"mic: {(now.Snapshot.Mic == true ? string.Join(", ", now.Snapshot.MicApps) : "off")}, camera: {(now.Snapshot.Camera == true ? string.Join(", ", now.Snapshot.CameraApps) : "off")}";
-                    if (line != lastLog) { if (lastLog is not null) log.LogInformation("{State}", line); lastLog = line; }
+                    if (line != lastLog)
+                    {
+                        if (lastLog is not null) log.LogInformation("{State}", line);
+                        lastLog = line;
+                        StateSignal.Poke();
+                    }
                 }
             }
             catch (Exception ex) when (!ct.IsCancellationRequested) { log.LogDebug("privacy: {Msg}", ex.Message); }
-            await Task.Delay(2000, ct);
+            await Task.Delay(OperatingSystem.IsWindows() ? 700 : 2000, ct);
         }
     }
 
@@ -148,8 +153,8 @@ public sealed class PrivacyMonitor(ILogger<PrivacyMonitor> log, ConfigStore? con
         bool mic = false, camera = false;
         foreach (var w in cfg.Widgets(enabledPagesOnly: true))
         {
-            // the Meeting status widget is drawn by the On air code and has no source option: both
-            if (w.Type is not ("onair" or "meeting-status")) continue;
+            // the Meeting status and Fluent Home widgets show live mic and camera indicators: both
+            if (w.Type is not ("onair" or "meeting-status" or "fluent-home")) continue;
             var source = w.Str("source") is { Length: > 0 } set ? set : "both"; // as the phone reads it: empty is both
             mic |= source is "both" or "mic";
             camera |= source is "both" or "camera";

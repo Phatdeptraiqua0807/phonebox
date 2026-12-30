@@ -1,9 +1,9 @@
-import { $, dayReady, dayTime, dayToday, API, D, LEVEL_COLOR, alarmWake, isWorkBuddyApproval, approvals, lightOf, phoneMediaArt, phoneMediaControl, phoneMediaPlayers, phoneMediaPlayerIcon, selectPhoneMediaPlayer, openPhoneMediaPlayer, setPhoneMediaPlayerOrder, phoneAudio, phoneMute, phoneVolume, resolveMedia, setMediaChoice, LOCALE, mediaHtml, METRICS, metricOf, PANEL_HEADERS, PREVIEW, Q_STYLE, providerLogo, S_ORDER, scrollBehavior, agentClock, ago, api, bridge, averageColor, buildLayout, buzz, cfg, chime, cfgVersion, chart, whiteChartDash, color, cssVar, currentProcessesSort, emit, fillIcon, fmtClock, clockPeriod, fmtDur, fmtHM, fmtMem, fmtReset, fmtTime, fmtValue, gotoProcesses, gpuMem, gpusOf, h, en, haptic, hasProcessesPage, hist, hour12, icon, idle, keyButton, setKeyFace, labelled, levelOf, linkGitHubPullRequest, mediaPosMs, metricText, online, openSheet, paceInfo, pad, prRow, pushIsOn, pushView, quotaProviders, quotaWanted, hiddenAccountsFor, r1, swapGb, registerProcessesSorter, renderStatus, ringSvg, setArtColor, releaseArt, configMark, configReadSince, loadConfig, localWriteStored, setMediaState, setVolDragging, shortDur, shortGpu, cpuModel, cpuSensors, degText, gpuFan, gpuPower, store, t, tick, toast, toolTitle, volDragging, wxBlock, wxDeg, wxIcon, emo, rich, tp, tpv, quotaText, providersFor, pages, curPage, mainCount, gotoPageRef, tapPlayPause, endPlayHold, seekMedia, notePic, wallNow, clockNow, noteColour, noteTellers, notesChanged, markNotesRead, nightOn, dimmed, setText, boxOf, refreshQuotas } from '../main.js';
+import { $, dayReady, dayTime, dayToday, API, D, LEVEL_COLOR, alarmWake, isWorkBuddyApproval, approvals, lightOf, phoneMediaArt, phoneMediaControl, phoneMediaPlayers, phoneMediaPlayerIcon, selectPhoneMediaPlayer, openPhoneMediaPlayer, setPhoneMediaPlayerOrder, phoneAudio, phoneMute, phoneVolume, resolveMedia, setMediaChoice, LOCALE, mediaHtml, METRICS, metricOf, PANEL_HEADERS, PREVIEW, Q_STYLE, providerLogo, S_ORDER, scrollBehavior, agentClock, ago, api, bridge, averageColor, buildLayout, buzz, cfg, chime, cfgVersion, chart, whiteChartDash, color, cssVar, currentProcessesSort, emit, fillIcon, fmtClock, clockPeriod, fmtDur, fmtHM, fmtMem, fmtReset, fmtTime, fmtValue, gotoProcesses, gpuMem, gpusOf, h, en, haptic, hasProcessesPage, hasAiLiveOnPage, hist, hour12, icon, idle, keyButton, setKeyFace, labelled, levelOf, linkGitHubPullRequest, mediaPosMs, metricText, online, openSheet, paceInfo, pad, prRow, pushIsOn, pushView, quotaProviders, quotaWanted, hiddenAccountsFor, r1, swapGb, registerProcessesSorter, renderStatus, ringSvg, setArtColor, releaseArt, configMark, configReadSince, loadConfig, localWriteStored, setMediaState, setVolDragging, shortDur, shortGpu, cpuModel, cpuSensors, degText, gpuFan, gpuPower, selectAiSession, selectedAiSessionId, store, t, tick, toast, toolTitle, volDragging, wxBlock, wxDeg, wxIcon, emo, rich, tp, tpv, quotaText, providersFor, pages, curPage, mainCount, gotoPageRef, tapPlayPause, endPlayHold, seekMedia, notePic, wallNow, clockNow, noteColour, noteTellers, notesChanged, markNotesRead, nightOn, dimmed, setText, boxOf, refreshQuotas } from '../main.js';
 import { W } from '../registry.js';
 import { weatherCity } from '../main.js';
 import { weekStartDay } from './time.js';
 import { invalidateDeckState, deckState, listenToggleButton, isSilencingSpeakers } from './controls.js';
-import { lyricAt, lyricKeyOf, createLyricFetcher } from './lyrics.js';
+import { addWordTimes, createLyricFetcher, lineSpanMs, lineWords, lyricAt, lyricKeyOf, timedWords } from './lyrics.js';
 import { parseWidgets } from './stack.js';
 import { every, emptyHider, wholeTitle } from './helpers.js';
 
@@ -379,6 +379,7 @@ W.media = {
         // Spotify or a browser a little later), and the readings until then must not switch the button back
         hold = tapPlayPause(m);
         box.classList.toggle('playing', m.playing);
+        syncPlayLabel(m.playing);
       }
       if (onPhoneSide(sw, m)) {
         if (m?.phone || action === 'playpause') phoneMediaControl(action);
@@ -442,36 +443,368 @@ W.media = {
       listenParts.toggle.classList.add('m-listen');
       q('.m-controls').appendChild(listenParts.toggle);
     }
-    // optional synced lyric line under the title (#945 follow-up): the same agent lookup the lyrics widget
-    // uses (authorized for a media widget only with this option on), showing just the line being sung
-    const lyricEl = o.lyrics === true ? q('.m-lyric') : null;
-    let lyricLines = [];
-    let lyricTrack = '';
-    const lyricFetcher = lyricEl ? createLyricFetcher(`widget=${encodeURIComponent(widgetKey)}`, true) : null;
-    const paintLyric = (m) => {
-      if (!lyricEl) return;
-      const at = lyricLines.length && m ? lyricAt(lyricLines, mediaPosMs(m)) : -1;
-      const line = at >= 0 ? lyricLines[at].text : '';
-      lyricEl.hidden = !line;
-      if (line) { if (lyricEl.textContent !== line) lyricEl.textContent = line; }
-      else if (lyricEl.textContent) lyricEl.textContent = '';
+    // optional synced lyric line under the title (#945 follow-up) + Expressive lyrics stage on Fluent theme
+    const isFluentTheme = () => document.body.dataset.theme === 'fluent' || cfg?.display?.theme === 'fluent';
+    const playLbl = q('.m-play-lbl');
+    const syncPlayLabel = (playing) => {
+      if (playLbl) setText(playLbl, playing ? tp('Pause') : tp('Play'));
     };
-    // timed lines only: a plain-lyrics first line is not "the line being sung", so it stays hidden here
+    syncPlayLabel(false);
+
+    const expandBtn = q('.m-act-expand');
+    const moreBtn = q('.m-act-more');
+    const setMoreOpen = (open) => {
+      box.classList.toggle('m-more-open', !!open);
+      if (moreBtn) moreBtn.setAttribute('aria-expanded', String(!!open));
+    };
+    if (expandBtn) {
+      expandBtn.setAttribute('aria-label', tp('Expand lyrics'));
+      expandBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        haptic();
+        const next = !box.classList.contains('m-expanded');
+        box.classList.toggle('m-expanded', next);
+        expandBtn.setAttribute('aria-pressed', String(next));
+      });
+    }
+    if (moreBtn) {
+      moreBtn.setAttribute('aria-label', tp('More options'));
+      moreBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        haptic();
+        setMoreOpen(!box.classList.contains('m-more-open'));
+      });
+    }
+    const onBoxTapCloseMore = (e) => {
+      if (!box.classList.contains('m-more-open')) return;
+      if (e.target.closest?.('.m-act-more, .vol, .m-head-actions')) return;
+      setMoreOpen(false);
+    };
+    box.addEventListener('pointerdown', onBoxTapCloseMore);
+
+    const lyricsStage = q('.m-lyrics-stage');
+    const lyricEl = o.lyrics === true ? q('.m-lyric') : null;
+    const wantLyrics = !!lyricEl || (isFluentTheme() && o.lyrics !== false);
+    let pageSec = null;
+    const getPageSec = () => pageSec || (pageSec = box.closest('.page'));
+    let stageInView = true;
+    let lyricLines = [];
+    let lyricPlain = '';
+    let lyricStatus = 'idle';
+    let lyricInstrumental = false;
+    let lyricTrack = '';
+    let lyricsFetchedFor = '';
+    let stageRenderedAt = -2;
+    let stageSig = '';
+    let stageListEl = null;
+    let stageRows = []; // [{ lineIdx, el, line }]
+    let stageRowOffsets = [];
+    let stageActiveRowPos = -1;
+    let stageWordSpans = [];
+    let stageWordMeta = null;
+    let stageRaf = 0;
+    let stageMeasureRaf = 0;
+    const lyricFetcher = wantLyrics ? createLyricFetcher(`widget=${encodeURIComponent(widgetKey)}`, true) : null;
+
+    const isStageVisible = () => {
+      if (!box.isConnected || document.hidden || !isFluentTheme()) return false;
+      if (!stageInView) return false;
+      const sec = getPageSec();
+      if (document.body.classList.contains('pager-vertical') && sec && !sec.classList.contains('v-active')) return false;
+      if (document.body.classList.contains('touchpad-active')) return false;
+      return true;
+    };
+
+    const seekToLyricMs = (ms) => {
+      const m = current();
+      if (!m || !canScrub(m)) return;
+      const clamped = Math.max(0, Math.min(m.durMs, Math.round(ms)));
+      haptic();
+      seekMedia(clamped, m);
+      if (m.phone) phoneMediaControl('seek', clamped);
+      else api('/media/seek?ms=' + clamped, 'POST').catch(() => {});
+    };
+
+    const paintWordFill = (m) => {
+      if (!stageWordMeta || !stageWordSpans.length || !m) return;
+      const { lineMs, span, ws } = stageWordMeta;
+      const pos = mediaPosMs(m);
+      const frac = Math.max(0, Math.min(1, (pos - lineMs) / Math.max(1, span)));
+      for (let i = 0; i < stageWordSpans.length; i++) {
+        const wStart = ws[i].at;
+        const wEnd = i + 1 < ws.length ? ws[i + 1].at : 1;
+        const wSpan = Math.max(0.001, wEnd - wStart);
+        let pct;
+        if (frac <= wStart) pct = 0;
+        else if (frac >= wEnd) pct = 100;
+        else pct = ((frac - wStart) / wSpan) * 100;
+        const val = pct.toFixed(1) + '%';
+        if (stageWordSpans[i].style.getPropertyValue('--wp') !== val) {
+          stageWordSpans[i].style.setProperty('--wp', val);
+        }
+      }
+    };
+
+    const stopStageRaf = () => {
+      if (stageRaf) { cancelAnimationFrame(stageRaf); stageRaf = 0; }
+    };
+
+    const resetStageList = () => {
+      stageListEl = null;
+      stageRows = [];
+      stageRowOffsets = [];
+      stageActiveRowPos = -1;
+      stageWordSpans = [];
+      stageWordMeta = null;
+      stageRenderedAt = -2;
+    };
+
+    const measureStageOffsets = () => {
+      if (!stageListEl || !stageRows.length) return;
+      const offsets = new Array(stageRows.length);
+      for (let i = 0; i < stageRows.length; i++) {
+        offsets[i] = stageRows[i].el.offsetTop;
+      }
+      stageRowOffsets = offsets;
+    };
+
+    const applyStageScroll = (rowPos, instant = false) => {
+      if (!stageListEl) return;
+      const targetPos = rowPos >= 0 ? rowPos : 0;
+      const offsetY = stageRowOffsets[targetPos] || 0;
+      if (instant) stageListEl.classList.add('no-anim');
+      stageListEl.style.transform = `translate3d(0, ${-offsetY}px, 0)`;
+      if (instant) {
+        void stageListEl.offsetHeight;
+        stageListEl.classList.remove('no-anim');
+      }
+    };
+
+    const activateStageRow = (at, instant = false) => {
+      if (!stageListEl || !stageRows.length) return;
+      // Unwrap previous active row back to plain text so DOM stays minimal.
+      if (stageActiveRowPos >= 0 && stageActiveRowPos < stageRows.length) {
+        const prev = stageRows[stageActiveRowPos];
+        prev.el.textContent = prev.line.text;
+      }
+      stageWordSpans = [];
+      stageWordMeta = null;
+
+      let activeRowPos = -1;
+      for (let i = 0; i < stageRows.length; i++) {
+        const r = stageRows[i];
+        if (r.lineIdx === at) {
+          activeRowPos = i;
+          break;
+        }
+      }
+      const pivot = activeRowPos >= 0 ? activeRowPos : 0;
+      for (let i = 0; i < stageRows.length; i++) {
+        const el = stageRows[i].el;
+        const isActive = i === activeRowPos;
+        const isPast = activeRowPos >= 0 && i < activeRowPos;
+        const isNext = !isActive && !isPast && i === pivot + 1;
+        const isFar = !isActive && !isPast && i > pivot + 1;
+        el.classList.toggle('active', isActive);
+        el.classList.toggle('past', isPast);
+        el.classList.toggle('next', isNext);
+        el.classList.toggle('far', isFar);
+      }
+      stageActiveRowPos = activeRowPos;
+      if (activeRowPos >= 0) {
+        const cur = stageRows[activeRowPos];
+        const timed = timedWords(lyricLines, cur.lineIdx);
+        const ws = timed ? timed.ws : lineWords(cur.line.text);
+        const span = timed ? timed.span : lineSpanMs(lyricLines, cur.lineIdx);
+        if (ws.length) {
+          cur.el.textContent = '';
+          const spans = [];
+          ws.forEach((wObj, wi) => {
+            const sp = h('span', 'm-ly-w', wObj.text);
+            sp.style.setProperty('--wp', '0%');
+            spans.push(sp);
+            cur.el.append(sp);
+            if (!wObj.glue && wi < ws.length - 1) cur.el.append(document.createTextNode(' '));
+          });
+          stageWordSpans = spans;
+          stageWordMeta = { lineMs: cur.line.ms, span, ws };
+        }
+      }
+      if (!stageRowOffsets.length) measureStageOffsets();
+      applyStageScroll(activeRowPos, instant);
+    };
+
+    const ensureStageRaf = () => {
+      if (stageRaf || !lyricsStage || !isStageVisible()) return;
+      const step = () => {
+        stageRaf = 0;
+        if (!isStageVisible()) return;
+        const m = current();
+        if (!m || m.idle || !m.playing || !lyricLines.length) return;
+        const pos = mediaPosMs(m);
+        const at = lyricAt(lyricLines, pos);
+        if (at !== stageRenderedAt) renderLyricsStage(m);
+        else paintWordFill(m);
+        stageRaf = requestAnimationFrame(step);
+      };
+      stageRaf = requestAnimationFrame(step);
+    };
+
+    const renderLyricsStage = (m) => {
+      if (!lyricsStage || !isFluentTheme()) return;
+      if (!isStageVisible()) {
+        stopStageRaf();
+        return;
+      }
+      if (!m || m.idle) {
+        const sig = 'idle';
+        if (stageSig !== sig) {
+          stageSig = sig;
+          resetStageList();
+          lyricsStage.className = 'm-lyrics-stage is-empty';
+          lyricsStage.replaceChildren(h('div', 'm-ly-empty', h('div', 'm-ly-empty-note', '♪'), h('div', 'm-ly-empty-txt', t('w.nothingPlaying'))));
+        }
+        stopStageRaf();
+        return;
+      }
+      if (lyricLines.length > 0 && (Number(m.durMs) > 0 || m.posKnown === true)) {
+        const pos = mediaPosMs(m);
+        const at = lyricAt(lyricLines, pos);
+        const trackSig = `synced:${lyricTrack}:${lyricLines.length}`;
+        const builtFresh = stageSig !== trackSig || !stageListEl;
+        if (builtFresh) {
+          stageSig = trackSig;
+          resetStageList();
+          lyricsStage.className = 'm-lyrics-stage is-synced';
+          const list = h('div', 'm-ly-list no-anim');
+          const rows = [];
+          for (let i = 0; i < lyricLines.length; i++) {
+            const line = lyricLines[i];
+            if (!line.text) continue;
+            const row = h('button', 'm-ly-line', line.text);
+            row.type = 'button';
+            row.addEventListener('click', (e) => { e.stopPropagation(); seekToLyricMs(line.ms); });
+            rows.push({ lineIdx: i, el: row, line });
+            list.append(row);
+          }
+          stageListEl = list;
+          stageRows = rows;
+          lyricsStage.replaceChildren(list);
+          measureStageOffsets();
+          stageRenderedAt = at;
+          activateStageRow(at, true);
+        } else if (at !== stageRenderedAt) {
+          stageRenderedAt = at;
+          activateStageRow(at, false);
+        }
+        paintWordFill(m);
+        if (m.playing && isStageVisible()) ensureStageRaf();
+        else stopStageRaf();
+        return;
+      }
+      stopStageRaf();
+      if (lyricPlain) {
+        const sig = `plain:${lyricTrack}`;
+        if (stageSig !== sig) {
+          stageSig = sig;
+          resetStageList();
+          lyricsStage.className = 'm-lyrics-stage is-plain';
+          const wrap = h('div', 'm-ly-plain');
+          for (const raw of lyricPlain.split(/\r?\n/)) {
+            const txt = raw.trim();
+            wrap.append(h('div', 'm-ly-plain-line' + (txt ? '' : ' gap'), txt || ' '));
+          }
+          lyricsStage.replaceChildren(wrap);
+        }
+        return;
+      }
+      const subText = lyricInstrumental
+        ? tp('Instrumental')
+        : lyricStatus === 'loading'
+          ? '···'
+          : (m.title || tp('Media'));
+      const sig = `empty:${lyricTrack}:${lyricStatus}:${lyricInstrumental}:${subText}`;
+      if (stageSig !== sig) {
+        stageSig = sig;
+        resetStageList();
+        lyricsStage.className = 'm-lyrics-stage is-empty';
+        lyricsStage.replaceChildren(h('div', 'm-ly-empty', h('div', 'm-ly-empty-note', '♪'), h('div', 'm-ly-empty-txt', subText)));
+      }
+    };
+
+    const paintLyric = (m) => {
+      if (lyricEl) {
+        const at = lyricLines.length && m ? lyricAt(lyricLines, mediaPosMs(m)) : -1;
+        const line = at >= 0 ? lyricLines[at].text : '';
+        lyricEl.hidden = !line;
+        if (line) { if (lyricEl.textContent !== line) lyricEl.textContent = line; }
+        else if (lyricEl.textContent) lyricEl.textContent = '';
+      }
+      renderLyricsStage(m);
+    };
+    // Lazy-load lyrics: skip network fetch and DOM work while the Fluent media stage is offscreen.
     const fetchLyrics = async (m) => {
       if (!lyricFetcher) return;
       const key = lyricKeyOf(m);
       if (key !== lyricTrack) {
-        // a new song: drop the previous song's lines before awaiting its lookup, so a delayed answer cannot
-        // repaint them at this song's position (the fetcher clears its own copy, this widget held another)
         lyricTrack = key;
+        lyricsFetchedFor = '';
         lyricLines = [];
+        lyricPlain = '';
+        lyricInstrumental = false;
+        lyricStatus = key ? 'loading' : 'idle';
+        stageSig = '';
+        resetStageList();
         paintLyric(m);
       }
+      if (!key) return;
+      if (!lyricEl && !isStageVisible()) return;
+      if (lyricsFetchedFor === key && lyricStatus !== 'loading') return;
+      lyricsFetchedFor = key;
       const snap = await lyricFetcher.load(m);
-      if (key !== lyricKeyOf(current())) return; // a newer track superseded this lookup while it was in flight
-      lyricLines = snap.status === 'ok' && !snap.instrumental ? snap.lines : [];
+      if (key !== lyricKeyOf(current())) return;
+      lyricStatus = snap.status || 'idle';
+      lyricInstrumental = !!snap.instrumental;
+      lyricPlain = snap.status === 'ok' && !snap.instrumental ? (snap.plain || '') : '';
+      lyricLines = snap.status === 'ok' && !snap.instrumental ? addWordTimes(snap.lines.map((l) => ({ ...l })), snap.words) : [];
+      stageSig = '';
+      resetStageList();
       paintLyric(current());
     };
+
+    const onStageVisibilityChange = () => {
+      if (!isStageVisible()) {
+        stopStageRaf();
+        return;
+      }
+      const m = current();
+      if (lyricFetcher && m && !m.idle && lyricsFetchedFor !== lyricKeyOf(m)) {
+        fetchLyrics(m);
+      }
+      renderLyricsStage(m);
+    };
+    const stageIo = (lyricsStage && typeof IntersectionObserver === 'function')
+      ? new IntersectionObserver((entries) => {
+          const vis = entries.some((e) => e.isIntersecting);
+          if (vis === stageInView) return;
+          stageInView = vis;
+          onStageVisibilityChange();
+        }, { threshold: 0.01 })
+      : null;
+    if (stageIo) stageIo.observe(box);
+    const stageRo = (lyricsStage && typeof ResizeObserver === 'function')
+      ? new ResizeObserver(() => {
+          if (!stageListEl || !stageRows.length || !isStageVisible()) return;
+          if (stageMeasureRaf) cancelAnimationFrame(stageMeasureRaf);
+          stageMeasureRaf = requestAnimationFrame(() => {
+            stageMeasureRaf = 0;
+            measureStageOffsets();
+            applyStageScroll(stageActiveRowPos, true);
+          });
+        })
+      : null;
+    if (stageRo) stageRo.observe(lyricsStage);
+    document.addEventListener('visibilitychange', onStageVisibilityChange);
     let swipe = null;
     top.addEventListener('pointerdown', (e) => { if (!switching) swipe = { x: e.clientX, y: e.clientY, id: e.pointerId, dragging: false }; });
     top.addEventListener('pointermove', (e) => {
@@ -491,7 +824,23 @@ W.media = {
     top.addEventListener('pointercancel', () => { swipe = null; setTop(0, 1, 220); });
     // both the computer and the phone play: a two-sided switch shows which one the widget follows
     q('.m-swap').addEventListener('click', () => { haptic(); setMediaChoice(resolved().swapPhone ? 'mac' : 'phone', widgetKey); });
-    // tapping the album cover while showing a phone player opens that player so the user can change playlists
+    // tapping the album cover or track title opens/focuses the active player (phone app or PC app)
+    const openCurrentPlayer = () => {
+      const sw = resolved(), m = sw.media;
+      if (m?.phone || source === 'phone' || sw.swapPhone) {
+        const pkg = m?.phone ? (m.pkg || '') : (phoneMediaPlayers().find((p) => p.selected)?.pkg || '');
+        if (!pkg) return false;
+        haptic();
+        openPhoneMediaPlayer(pkg);
+        return true;
+      }
+      if (m && !m.idle && isFluentTheme()) {
+        haptic();
+        api('/media/focus', 'POST').catch(() => {});
+        return true;
+      }
+      return false;
+    };
     const artWrap = q('.art-wrap');
     let artTap = null;
     artWrap.addEventListener('pointerdown', (e) => { artTap = { x: e.clientX, y: e.clientY, id: e.pointerId }; });
@@ -501,13 +850,18 @@ W.media = {
       const dx = Math.abs(e.clientX - artTap.x), dy = Math.abs(e.clientY - artTap.y);
       artTap = null;
       if (dx > 10 || dy > 10) return;
-      const sw = resolved(), m = sw.media;
-      if (!(m?.phone || source === 'phone' || sw.swapPhone)) return;
-      const pkg = m?.phone ? (m.pkg || '') : (phoneMediaPlayers().find((p) => p.selected)?.pkg || '');
-      if (!pkg) return;
-      e.stopPropagation();
-      haptic();
-      openPhoneMediaPlayer(pkg);
+      if (openCurrentPlayer()) e.stopPropagation();
+    });
+    const mText = q('.m-text');
+    let textTap = null;
+    mText.addEventListener('pointerdown', (e) => { textTap = { x: e.clientX, y: e.clientY, id: e.pointerId }; });
+    mText.addEventListener('pointercancel', () => { textTap = null; });
+    mText.addEventListener('pointerup', (e) => {
+      if (!textTap || textTap.id !== e.pointerId) return;
+      const dx = Math.abs(e.clientX - textTap.x), dy = Math.abs(e.clientY - textTap.y);
+      textTap = null;
+      if (dx > 10 || dy > 10) return;
+      if (openCurrentPlayer()) e.stopPropagation();
     });
     const playersBar = q('.m-phone-players');
     let playersSig = '';
@@ -864,7 +1218,7 @@ W.media = {
         askWhile(!!m && m.playing === true && !m.idle && (!!m.phone || online !== false));
         if (kind === 'state') stateGen++;
         if (listenParts) deckState().then((data) => listenParts.render(data)).catch(() => {});
-        if (lyricEl) { fetchLyrics(m); paintLyric(m); }
+        if (lyricFetcher) { fetchLyrics(m); paintLyric(m); }
         const usePhoneAudio = usePhoneVolume(sw, m);
         // a player elsewhere (Kodi) has no volume here: the row that follows the player is off, the computer's own row stays
         const a = usePhoneAudio ? phoneAudio() : perApp && m?.readOnly ? null : (perApp ? (D.state?.mediaAudio || D.state?.audio) : D.state?.audio); // the row follows the song shown: the app's own volume only when opted in
@@ -890,6 +1244,7 @@ W.media = {
         if (!m) {
           endScrub(false);
           box.classList.remove('playing');
+          syncPlayLabel(false);
           q('.m-app-name').textContent = tp('Media');
           counter.textContent = '';
           counter.hidden = true;
@@ -904,6 +1259,7 @@ W.media = {
           return;
         }
         box.classList.toggle('playing', m.playing);
+        syncPlayLabel(!!m.playing);
         q('.m-app-name').textContent = m.app || tp('Media');
         const canSwitch = perApp && !m.phone && m.players > 1;
         counter.textContent = canSwitch ? `‹ ${(m.playerIndex || 0) + 1} / ${m.players} ›` : '';
@@ -945,7 +1301,7 @@ W.media = {
           else { img.classList.remove('on'); setArtColor(null); }
         }
       },
-      destroy() { clearTimeout(letGo); artKey = ''; showTitle.stop(); releaseArt(img); dropBar(); dropVol(); endScrub(false); cancelVolumeDrag(); cancelPlayerDrag(false); listenParts?.destroy(); lyricFetcher?.invalidate(); },
+      destroy() { clearTimeout(letGo); stopStageRaf(); if (stageMeasureRaf) cancelAnimationFrame(stageMeasureRaf); stageIo?.disconnect(); stageRo?.disconnect(); document.removeEventListener('visibilitychange', onStageVisibilityChange); box.removeEventListener('pointerdown', onBoxTapCloseMore); artKey = ''; showTitle.stop(); releaseArt(img); dropBar(); dropVol(); endScrub(false); cancelVolumeDrag(); cancelPlayerDrag(false); listenParts?.destroy(); lyricFetcher?.invalidate(); },
     };
   },
 };
@@ -1274,7 +1630,8 @@ function quotaCard(p, { flex, sessionDetails, showRemaining = false, shortLabels
   const limits = Array.isArray(p.limits) ? p.limits : [];
   const st = Q_STYLE[baseProviderId(p.id)] || { color: '#94a3b8', logo: '●' };
   const card = h('div', 'q-card' + (limits.length >= 4 ? ' q-card-compact' : '') + (shortLabels ? ' q-short' : ''));
-  card.style.setProperty('--q', document.body.dataset.theme === 'white' ? st.light || 'var(--muted)' : st.color);
+  const light = document.body.dataset.theme === 'white' || document.body.dataset.theme === 'fluent';
+  card.style.setProperty('--q', light ? st.light || 'var(--muted)' : st.color);
   if (flex) card.style.flex = flex;
   if (p.allLimitsHidden) {
     card.append(h('div', 'q-head', h('span', 'q-name', p.name)),
@@ -1570,7 +1927,7 @@ const OC_ERRORS = {
 const OC_CHAT_TIMEOUT_MS = 20_000;
 
 W.sessions = {
-  needs: ['work', 'tick'],
+  needs: ['work', 'tick', 'approvals', 'ai-select'],
   create(box, ctx) {
     const { o } = ctx;
     const hideWhenEmpty = emptyHider(ctx);
@@ -1828,14 +2185,16 @@ W.sessions = {
       const refreshLabels = () => { for (const [el, st] of labels) el.textContent = stepAge(st); };
       const toolName = (n) => n.startsWith('mcp__') ? n.slice(5).replace(/__/g, ' › ') : n;
       const clip = (text, n) => text.length > n ? text.slice(0, n) + '…' : text;
-      const assistantLabel = () => s.tool === 'dsh' ? toolTitle(s.tool) : s.tool === 'kiro' ? 'Kiro' : s.tool === 'opencode' ? 'OpenCode' : 'Claude';
+      const assistantLabel = () => s.tool === 'dsh' ? toolTitle(s.tool) : s.tool === 'antigravity' ? 'Antigravity' : s.tool === 'kiro' ? 'Kiro' : s.tool === 'opencode' ? 'OpenCode' : 'Claude';
       const offNote = () => s.tool === 'dsh'
         ? tp('The conversation is off. Turn on Show DSH sessions and Show the conversation on the phone in Settings › General › DeepSeek Harness.')
-        : s.tool === 'kiro'
-        ? tp('The conversation is off. Turn it on in Settings › General › Kiro sessions › Show the conversation on the phone.')
-        : s.tool === 'opencode'
-          ? tp('The conversation is off. Turn it on in Settings › General › OpenCode › Show the conversation on the phone.')
-          : tp('The conversation is off. Turn it on in Settings › Claude Code › Show the conversation on the phone.');
+        : s.tool === 'antigravity'
+          ? tp('The conversation is off. Turn it on in Settings › General › Antigravity sessions.')
+          : s.tool === 'kiro'
+            ? tp('The conversation is off. Turn it on in Settings › General › Kiro sessions › Show the conversation on the phone.')
+            : s.tool === 'opencode'
+              ? tp('The conversation is off. Turn it on in Settings › General › OpenCode › Show the conversation on the phone.')
+              : tp('The conversation is off. Turn it on in Settings › Claude Code › Show the conversation on the phone.');
       const message = (m, full) => h('div', 'conv-msg ' + m.role,
         h('span', 'conv-who', m.role === 'user' ? tp('You') : assistantLabel()),
         h('div', full ? 'conv-text' : 'conv-text clamp', full ? m.text : clip(m.text, 500)));
@@ -2085,7 +2444,7 @@ W.sessions = {
         panel.append(list);
       }
       if (s.tool === 'kiro' && s.credits != null) panel.append(h('p', 'session-note', tp('Credits are for this session; the plan\'s usage is on the AI quotas widget.')));
-      if (s.tool === 'claude' || s.tool === 'kiro' || s.tool === 'opencode' || s.tool === 'dsh') stopConversation = conversationSection(panel, s);
+      if (s.tool === 'claude' || s.tool === 'antigravity' || s.tool === 'kiro' || s.tool === 'opencode' || s.tool === 'dsh') stopConversation = conversationSection(panel, s);
       // The OpenCode chat field lives in this panel, only while the switch is on, and always targets THIS
       // session's id (no fallback). The native bridge only; the reply appears in the conversation above on
       // its own poll, so nothing here needs to refresh it.
@@ -2353,8 +2712,20 @@ W.sessions = {
           // badge and this one can co-occur.
           if (editionOf(s) === 'global') row.append(h('span', 'edition-badge', tp('Global Edition')));
           else if (editionOf(s) === 'cn') row.append(h('span', 'edition-badge edition-cn', tp('China Edition')));
+          const hasLive = hasAiLiveOnPage(ctx.pi);
+          const activeId = hasLive
+            ? (selectedAiSessionId && shown.some((x) => x.id === selectedAiSessionId) ? selectedAiSessionId : shown[0]?.id)
+            : null;
+          if (hasLive && s.id === activeId) row.classList.add('selected');
           row.type = 'button';
-          row.addEventListener('click', () => openDetails(s));
+          row.addEventListener('click', () => {
+            if (hasAiLiveOnPage(ctx.pi)) {
+              haptic();
+              selectAiSession(s.id);
+              return;
+            }
+            openDetails(s);
+          });
           return row;
         }) : [h('div', 'empty', emptyText)];
         list.replaceChildren(...rows);
@@ -2702,6 +3073,7 @@ W.processes = {
     const seg = h('div', 'seg', h('button', sort === 'cpu' ? 'on' : null, 'CPU'), h('button', sort === 'mem' ? 'on' : null, 'RAM'));
     const grid = h('div', 'p-grid', h('div', 'empty', t('w.procsWait')));
     box.style.setProperty('--c', '#f472b6');
+    box.dataset.sort = sort;
     box.append(h('div', 'p-head', h('span', 's-label', t('w.processes')), sum, seg), grid);
     const els = new Map();
     const rowEl = (g) => {
@@ -2720,7 +3092,10 @@ W.processes = {
       if (!data) return;
       if (!data.groups.length) { sum.textContent = ''; grid.replaceChildren(h('div', 'empty', t('w.measuring'))); return; }
       const cols = box.clientWidth > 460 ? 2 : 1;
-      const rows = Math.max(1, Math.floor((box.clientHeight - 46) / 40));
+      const availH = grid.clientHeight > 0 ? grid.clientHeight : Math.max(0, box.clientHeight - 64);
+      const rowUnit = box.clientHeight < 420 ? 44 : 48;
+      const rows = Math.max(1, Math.floor((availH + 8) / rowUnit));
+      grid.style.gridAutoFlow = 'column';
       grid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
       grid.style.gridTemplateRows = `repeat(${rows}, 1fr)`;
       const list = [...data.groups].sort((a, b) => (sort === 'cpu' ? b.cpu - a.cpu || b.memMb - a.memMb : b.memMb - a.memMb)).slice(0, cols * rows);
@@ -2752,6 +3127,7 @@ W.processes = {
     };
     const setSort = (s) => {
       sort = s === 'mem' ? 'mem' : 'cpu';
+      box.dataset.sort = sort;
       [...seg.children].forEach((x, i) => x.classList.toggle('on', (i === 0 ? 'cpu' : 'mem') === sort));
       render();
     };

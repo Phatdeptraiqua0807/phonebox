@@ -370,15 +370,31 @@ public static class KeySender
             SetCursorPos(x, y);
         });
     }
-    /// <summary>The Trackpad widget's multi-finger gestures act on macOS and Linux; on Windows they are ignored.</summary>
+    /// <summary>Maps multi-finger trackpad gestures to native Windows 11 shortcuts.</summary>
+    internal static List<string>? WindowsGestureCombo(string type) => type.ToLowerInvariant() switch
+    {
+        "swipe3up" or "swipe4up" => ["win", "tab"],
+        "swipe3down" or "swipe4down" => ["win", "d"],
+        "swipe3left" => ["alt", "right"],
+        "swipe3right" => ["alt", "left"],
+        "swipe4left" => ["ctrl", "win", "right"],
+        "swipe4right" => ["ctrl", "win", "left"],
+        "pinch" => ["ctrl", "minus"],
+        "spread" => ["ctrl", "equals"],
+        _ => null,
+    };
+
+    /// <summary>Executes multi-finger gestures on Windows via SendInput shortcuts.</summary>
     public static bool MouseGesture(string type, Action<Exception>? onFailure = null)
     {
         if (TestMouseSink is not null) { TestMouseSink(new MouseCall(type, 0, 0, 0)); return true; }
-        return false;
+        if (WindowsGestureCombo(type) is not { } combo) return false;
+        try { return SendCombo(combo); }
+        catch (Exception ex) { onFailure?.Invoke(ex); return false; }
     }
 
-    /// <summary>Whether a gesture does something here, so the phone vibrates for one: never on Windows.</summary>
-    public static bool GesturesWork => false;
+    /// <summary>Windows supports native multi-finger shortcut gestures (Task View, Desktop, Back/Forward, Virtual Desktops, Zoom).</summary>
+    public static bool GesturesWork => true;
 
     /// <summary>Whether two-finger scrolling goes through a touchpad, so the phone leaves coasting to the desktop: not on Windows.</summary>
     public static bool TouchpadScrollWorks => false;

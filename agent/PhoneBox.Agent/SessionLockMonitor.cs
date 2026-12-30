@@ -9,43 +9,63 @@ namespace PhoneBox.Agent;
 /// while the option is enabled. On Windows it runs the lock, sleep and resume follower instead
 /// (<see cref="WindowsSessionPolicy"/>), which listens to Windows' own events.
 /// </summary>
-public sealed class SessionLockMonitor(ConfigStore cfg, AdbReverse adb, ILogger<SessionLockMonitor> log) : BackgroundService
+public sealed class SessionLockMonitor(ConfigStore cfg, AdbReverse adb, ILogger<SessionLockMonitor> log, ApprovalStore? approvals = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         using var windows = StartWindowsFollower();
-        var warned = false;
-        while (!ct.IsCancellationRequested)
+        void OnApprovalOffered(Approval approval)
         {
-            try
+            _ = approval;
+            if (AdbReverse.SessionEnding || WindowsSessionState.Locked) return;
+            _ = Task.Run(async () =>
             {
-                if (cfg.Get().Display.FollowComputerLock && (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()))
+                using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                limit.CancelAfter(TimeSpan.FromSeconds(6));
+                try { await adb.WakeChosenIfAsleepAsync(limit.Token); }
+                catch (OperationCanceledException) { }
+            }, CancellationToken.None);
+        }
+        if (approvals is not null) approvals.Offered += OnApprovalOffered;
+        var warned = false;
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                try
                 {
-                    var available = await adb.SyncSessionAsync(ct);
-                    if (!available && !warned)
+                    if (cfg.Get().Display.FollowComputerLock && (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()))
                     {
-                        log.LogWarning(OperatingSystem.IsLinux()
-                            ? "Lock sync is unavailable; neither org.freedesktop.login1 (LockedHint) nor a supported compositor DPMS check answered"
-                            : "Lock sync is unavailable; start the agent in the macOS GUI session");
+                        var available = await adb.SyncSessionAsync(ct);
+                        if (!available && !warned)
+                        {
+                            log.LogWarning(OperatingSystem.IsLinux()
+                                ? "Lock sync is unavailable; neither org.freedesktop.login1 (LockedHint) nor a supported compositor DPMS check answered"
+                                : "Lock sync is unavailable; start the agent in the macOS GUI session");
+                        }
+                        warned = !available;
                     }
-                    warned = !available;
+                    else
+                    {
+                        await adb.ResetSessionAsync(ct);
+                        warned = false;
+                    }
+                    // Linux starts a tool or two for each look; macOS asks in this process
+                    await Task.Delay(TimeSpan.FromSeconds(OperatingSystem.IsLinux() ? 2 : 1), ct);
                 }
-                else
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+                catch (Exception ex)
                 {
-                    await adb.ResetSessionAsync(ct);
-                    warned = false;
+                    log.LogWarning(ex, OperatingSystem.IsLinux()
+                        ? "Could not follow the Linux session lock"
+                        : "Could not follow the macOS session lock");
+                    await Task.Delay(TimeSpan.FromSeconds(5), ct);
                 }
-                // Linux starts a tool or two for each look; macOS asks in this process
-                await Task.Delay(TimeSpan.FromSeconds(OperatingSystem.IsLinux() ? 2 : 1), ct);
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
-            catch (Exception ex)
-            {
-                log.LogWarning(ex, OperatingSystem.IsLinux()
-                    ? "Could not follow the Linux session lock"
-                    : "Could not follow the macOS session lock");
-                await Task.Delay(TimeSpan.FromSeconds(5), ct);
-            }
+        }
+        finally
+        {
+            if (approvals is not null) approvals.Offered -= OnApprovalOffered;
         }
     }
 
@@ -55,7 +75,7 @@ public sealed class SessionLockMonitor(ConfigStore cfg, AdbReverse adb, ILogger<
 #if WINDOWS
         if (!OperatingSystem.IsWindows()) return null;
         var policy = new WindowsSessionPolicy(() => cfg.Get().WindowsSession.Follow, () => AdbReverse.SessionEnding, adb.ChosenPhoneControl, log);
-        return new WindowsSessionFollower(new WindowsSessionEvents(), policy);
+        return new WindowsSessionFollower(new WindowsSessionEvents(log), policy);
 #else
         return null;
 #endif

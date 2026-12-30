@@ -857,6 +857,32 @@ public sealed class SessionDetailsTests : IDisposable
         fi.Refresh();
         Assert.True(monitor.HasCachedAntigravityDetails(file, fi.LastWriteTimeUtc, fi.Length));
     }
+
+    [Fact]
+    public void Antigravity_AskQuestionToolCallMarksSessionWaitingUntilAnswered()
+    {
+        var monitor = new SessionMonitor(NullLogger<SessionMonitor>.Instance);
+        var id = "66666666-aaaa-bbbb-cccc-dddddddddddd";
+        var t0 = DateTimeOffset.UtcNow.AddSeconds(-15).ToString("O");
+        var t1 = DateTimeOffset.UtcNow.AddSeconds(-10).ToString("O");
+        var file = WriteAntigravityTranscript(id,
+            $$$"""{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"{{{t0}}}"}""" + "\n" +
+            $$$"""{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"{{{t1}}}","tool_calls":[{"name":"ask_question"}]}""" + "\n",
+            writeUtc: DateTime.UtcNow.AddSeconds(-10));
+
+        var waiting = Assert.Single(monitor.ReadAntigravity(_root));
+        Assert.Equal("waiting", waiting.Status);
+        Assert.Equal("Question", waiting.WaitingFor);
+
+        var t2 = DateTimeOffset.UtcNow.AddSeconds(-2).ToString("O");
+        File.AppendAllText(file,
+            $$$"""{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"{{{t2}}}"}""" + "\n");
+        File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddSeconds(-2));
+
+        var resumed = Assert.Single(monitor.ReadAntigravity(_root));
+        Assert.Equal("busy", resumed.Status);
+        Assert.Null(resumed.WaitingFor);
+    }
     // ---------------------------------------------------------------- Pi sessions
     private string WritePiSession(string id, string lines, DateTime? writeUtc = null) =>
         WritePiSessionAt(Path.Combine(_root, ".pi", "agent", "sessions"), id, lines, writeUtc);

@@ -36,7 +36,8 @@ public sealed record AgentSession(string Id, string Tool, string Name, string Pr
     string? Activity = null,
     long? ActivityId = null,
     double? Credits = null,
-    double? ContextPercent = null);
+    double? ContextPercent = null,
+    int? ToolCount = null);
 
 /// <summary>
 /// Watches running AI coding sessions (local and read-only):

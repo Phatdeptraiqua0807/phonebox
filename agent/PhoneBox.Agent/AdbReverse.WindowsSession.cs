@@ -47,7 +47,7 @@ public sealed partial class AdbReverse
             {
                 await Adb(adb, ["-s", d, "shell", "input", "keyevent", "KEYCODE_SLEEP"], ct);
                 done.Add(StableIdOf(d));
-                log.LogInformation("{Device}: phone screen asleep (computer lock or sleep)", d);
+                log.LogInformation("{Device}: phone screen asleep (computer display off, lock or sleep)", d);
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex) { log.LogWarning(ex, "{Device}: failed to sleep phone screen", d); }
@@ -81,12 +81,34 @@ public sealed partial class AdbReverse
             {
                 await WakeWithPanelAsync(adb, d, ct);
                 done.Add(id);
-                log.LogInformation("{Device}: phone screen awake, panel opened (computer unlock or resume)", d);
+                log.LogInformation("{Device}: phone screen awake, panel opened (computer display on, unlock or resume)", d);
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex) { log.LogWarning(ex, "{Device}: failed to wake phone screen", d); }
         }
         return [.. done];
+    }
+
+    /// <summary>
+    /// Wakes the chosen phone(s) only if their screen is currently asleep (e.g. an urgent AI permission prompt arrived
+    /// while the PC itself is awake). Leaves an already-lit phone untouched so the panel's own undim handles brightening.
+    /// </summary>
+    internal async Task WakeChosenIfAsleepAsync(CancellationToken ct)
+    {
+        if (SessionEnding) return;
+        var adb = ResolveAdb();
+        if (adb is null) return;
+        foreach (var d in ChosenPhones())
+        {
+            try
+            {
+                if (await AsleepAsync(adb, d, ct) != true) continue;
+                await WakeWithPanelAsync(adb, d, ct);
+                log.LogInformation("{Device}: phone screen woken (approval prompt)", d);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { log.LogWarning(ex, "{Device}: failed to wake phone screen for approval", d); }
+        }
     }
 
     /// <param name="woken">Told once the wake key got through, before the lock screen and the panel.</param>

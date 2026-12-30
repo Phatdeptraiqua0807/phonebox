@@ -2161,23 +2161,10 @@ W.trackpad = {
         cumScrollY += Math.abs(rawDy);
 
         if (!scrollAxis) {
-          if (cumScrollX + cumScrollY > 3) {
+          if (Math.hypot(cumScrollX, cumScrollY) >= 6) {
             moved = true;
-            if (cumScrollY >= cumScrollX * 1.25) scrollAxis = 'y';
-            else if (cumScrollX >= cumScrollY * 1.25) scrollAxis = 'x';
-            else scrollAxis = 'free';
-          }
-        } else if (scrollAxis === 'y') {
-          if (Math.abs(rawDx) > Math.abs(rawDy) * 2.5 && Math.abs(rawDx) > 7) {
-            scrollAxis = 'x';
-            cumScrollX = Math.abs(rawDx);
-            cumScrollY = 0;
-          }
-        } else if (scrollAxis === 'x') {
-          if (Math.abs(rawDy) > Math.abs(rawDx) * 2.5 && Math.abs(rawDy) > 7) {
-            scrollAxis = 'y';
-            cumScrollY = Math.abs(rawDy);
-            cumScrollX = 0;
+            // Lock to horizontal within ±30° of horizontal (tan 30° ≈ 0.5774), otherwise lock strictly to vertical
+            scrollAxis = cumScrollY <= cumScrollX * 0.577350269 ? 'x' : 'y';
           }
         }
 
@@ -2186,12 +2173,11 @@ W.trackpad = {
           sendY = dyDelta;
         } else if (scrollAxis === 'x') {
           sendX = dxDelta;
-        } else {
-          sendX = Math.abs(rawDx) >= 1.5 ? dxDelta : 0;
-          sendY = Math.abs(rawDy) >= 1.5 ? dyDelta : 0;
         }
-        queueScroll(sendX, sendY);
-        recordScrollSample(sendX, sendY);
+        if (sendX !== 0 || sendY !== 0) {
+          queueScroll(sendX, sendY);
+          recordScrollSample(sendX, sendY);
+        }
       }
     });
 

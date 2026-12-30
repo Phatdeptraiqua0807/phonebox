@@ -27,7 +27,7 @@
     ['screenoff', 'Screen Off', '🌙', '#8b5cf6'], ['lock', 'Lock', '🔒', '#ef4444'], ['settings', 'Settings', '⚙️', '#94a3b8'],
   ].map(([id, label, icon, color]) => ({ id, label, icon, color, cmd: id === 'mute' ? 'builtin:mute' : 'demo', args: null, toggle: false }));
   const PAGES = ['home', 'dashboard', 'ai', 'work', 'system', 'procs', 'deck', 'music', 'status', 'ambient', 'world', 'daily', 'markets', 'feeds', 'focus', 'calm', 'clock', 'automation', 'planner', 'nightstand', 'weekend', 'focuswork',
-    'codexbar', 'devops', 'audio-deck', 'stream-deck', 'meeting-deck', 'development-deck', 'music-deck', 'system-deck', 'desktop', 'music-visualizer', 'hermes', 'second-brain', 'weather', 'truenas'];
+    'codexbar', 'devops', 'audio-deck', 'stream-deck', 'meeting-deck', 'development-deck', 'music-deck', 'system-deck', 'desktop', 'music-visualizer', 'hermes', 'second-brain', 'weather', 'truenas', 'fluent-home'];
 
   let catalog = null;
   async function loadCatalog() {
@@ -210,6 +210,7 @@
       // wallpaperRev: the agent sets it while a wallpaper is uploaded; the demo serves no picture, so a config that
       // sets it also needs /agent/api/wallpaper mocked (see wallpaper.spec.js)
       wallpaperRev: c.wallpaperRev ?? null,
+      depthWallpaper: c.depthWallpaper ?? null,
       // customFont: the agent sets it while a custom font is uploaded; the demo serves no font, so a config that
       // sets it also needs /agent/api/font mocked (see custom-font.spec.js)
       customFont: c.customFont ?? null,
@@ -1091,6 +1092,26 @@
       actions: [], output: null, input: null, defaults: { ...deck.audio.defaults } });
     if (path.startsWith('/api/controls/task-output/')) return new Response(actionState[decodeURIComponent(path.split('/').pop())] ? '> made-up output: the demo runs no commands\n' : '', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
     if (path === '/api/controls/state') return json(await deckState());
+    if (path === '/api/controls/running-apps') {
+      const demoApps = [
+        { id: 'app:fluxcode', name: 'FluxCode', process: 'FluxCode', title: 'phonebox', active: true, hasIcon: false },
+        { id: 'app:brave', name: 'Brave', process: 'brave', title: 'PhoneBox Settings', active: false, hasIcon: false },
+        { id: 'app:explorer', name: 'File Explorer', process: 'explorer', title: 'Pictures', active: false, hasIcon: false },
+        { id: 'app:windowsterminal', name: 'Terminal', process: 'WindowsTerminal', title: 'PowerShell', active: false, hasIcon: false },
+      ];
+      return json({ supported: true, apps: demoApps });
+    }
+    if (path === '/api/controls/running-apps/icon') return new Response('', { status: 404 });
+    if (path === '/api/controls/running-apps/focus' && method === 'POST') return json({ ok: true });
+    if (path === '/api/controls/running-apps/hotkey' && method === 'POST') return json({ ok: true, action: q.get('action') || '' });
+    if (path === '/api/wallpaper/depth') {
+      const dw = (await config()).depthWallpaper;
+      if (dw && (dw.baseRev || dw.fgRev)) {
+        const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+        return new Response(png, { headers: { 'Content-Type': 'image/png' } });
+      }
+      return new Response('', { status: 404 });
+    }
     // only ids and peaks, as the agent's /api/controls/levels (#793): the meters move between state requests
     if (path === '/api/controls/levels') {
       const audio = (await deckState()).audio || {};

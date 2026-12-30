@@ -237,6 +237,10 @@ public sealed class AgentConfig
     public ComputerTimeConfig ComputerTime { get; set; } = new();
     /// <summary>The phone's microphone, played into a virtual audio cable (Windows; off by default).</summary>
     public PhoneMicConfig PhoneMic { get; set; } = new();
+    /// <summary>Phone native webcam streaming and Windows 11 Virtual Camera settings.</summary>
+    public PhoneWebcamConfig PhoneWebcam { get; set; } = new();
+    /// <summary>1-tap Sunshine (PC) + Moonlight (Android) screen cast control.</summary>
+    public ScreenCastConfig ScreenCast { get; set; } = new();
     /// <summary>The user's corrections of the shipped interface text (Settings › System › Translations), by language and
     /// key: dictionary keys as they are, catalog and panel entries as "tc:" or "tp:" and their English text. Text only
     /// (<see cref="TranslationOverrides"/>); the settings page, the panel preview and the phones show them.</summary>
@@ -290,7 +294,9 @@ public sealed class AgentConfig
         long? wallpaperRev = null, bool standbyForPhone = false, bool? bridgeExists = null,
         Func<string, long?>? pagePicture = null, Func<string, long?>? soundRev = null,
         FontInfo? customFont = null, IReadOnlyList<PluginAnnouncement>? plugins = null,
-        Func<string, (int MinW, int MinH)>? minSize = null) => new
+        Func<string, (int MinW, int MinH)>? minSize = null,
+        (string? BaseRev, string? FgRev)? depthWallpaper = null,
+        (string Base, string Light)? systemAccent = null) => new
     {
         // the plugins (#40) this phone may fetch with GET /api/plugin, and the plugin API versions this agent speaks
         plugins = (plugins ?? []).Select(p => new { p.Id, p.Rev, p.Api, p.Widgets }),
@@ -308,6 +314,11 @@ public sealed class AgentConfig
         // this device's own home page (Settings › Phones), when it has one among the pages it shows
         homePage = HomePageFor(deviceId),
         wallpaperRev = wallpaperRev?.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        // content revisions for the depth-effect wallpaper (base + foreground cutout); paths stay on this computer
+        depthWallpaper = depthWallpaper is { } dw && (dw.BaseRev is not null || dw.FgRev is not null)
+            ? new { baseRev = dw.BaseRev, fgRev = dw.FgRev } : null,
+        // Windows system theme accent (base + dark-surface light pill tint) for active taskbar & rail bars
+        systemAccent = systemAccent is { } sa ? new { @base = sa.Base, light = sa.Light } : null,
         // the uploaded custom font (null without one), for the widgets whose appearance font is "custom"
         customFont = Program.PublicFont(customFont),
         soundRevs = soundRev is null ? null : new
@@ -691,6 +702,9 @@ public sealed class NightConfig
 /// <summary>The wallpaper's look; the picture itself is <see cref="WallpaperStore"/>'s.</summary>
 public sealed class WallpaperConfig
 {
+    public const string DefaultWallpaperBasePath = @"C:\Users\admin\Pictures\TranscodedWallpaper.jpg";
+    public const string DefaultWallpaperForegroundPath = @"C:\Users\admin\Pictures\TranscodedWallpaperfg.png";
+
     /// <summary>How much the picture is darkened under the widgets, in percent (0–90), so they stay readable.</summary>
     public int Dim { get; set; } = 45;
     /// <summary>Blur in pixels (0–20); a little blur keeps a busy picture from competing with the widgets.</summary>
@@ -702,6 +716,24 @@ public sealed class WallpaperConfig
     public double CropY { get; set; } = 50;
     [JsonConverter(typeof(CropZoomJsonConverter))]
     public double CropZoom { get; set; } = 100;
+    /// <summary>Local file path for the depth-effect base wallpaper; never sent to the phone.</summary>
+    [JsonConverter(typeof(LenientStringJsonConverter))]
+    public string WallpaperBasePath { get; set; } = OperatingSystem.IsWindows() ? DefaultWallpaperBasePath : "";
+    /// <summary>Local file path for the depth-effect transparent foreground cutout PNG; never sent to the phone.</summary>
+    [JsonConverter(typeof(LenientStringJsonConverter))]
+    public string WallpaperForegroundPath { get; set; } = OperatingSystem.IsWindows() ? DefaultWallpaperForegroundPath : "";
+
+    /// <summary>Returns a phone-safe copy without local filesystem paths.</summary>
+    public WallpaperConfig ForPhone() => new()
+    {
+        Dim = Dim,
+        Blur = Blur,
+        CropX = CropX,
+        CropY = CropY,
+        CropZoom = CropZoom,
+        WallpaperBasePath = "",
+        WallpaperForegroundPath = "",
+    };
 }
 
 /// <summary>
@@ -757,8 +789,8 @@ public sealed class DisplayConfig
     /// <summary>false ("14:05", default), true ("2:05 PM") or "auto" (follow the phone).</summary>
     [JsonConverter(typeof(Hour12JsonConverter))]
     public string Hour12 { get; set; } = "false";
-    /// <summary>Return to the first page after this many idle seconds; 0 = never.</summary>
-    public int IdleReturnSec { get; set; } = 90;
+    /// <summary>Idle return to home page disabled (0 = never).</summary>
+    public int IdleReturnSec { get; set; } = 0;
     /// <summary>Vibrate when a session finishes or needs input.</summary>
     public bool Vibrate { get; set; } = true;
     /// <summary>
@@ -847,11 +879,13 @@ public sealed class DisplayConfig
         var clearStandby = Standby != "off" && !standbyForPhone;
         var overrideIdleDim = phone?.IdleDimMin is { } dim && dim != IdleDimMin;
         var overridePixelShift = phone?.PixelShift is { } shift && shift != PixelShift;
-        if (!clearStandby && !overrideIdleDim && !overridePixelShift) return this;
+        var stripPaths = !string.IsNullOrEmpty(Wallpaper.WallpaperBasePath) || !string.IsNullOrEmpty(Wallpaper.WallpaperForegroundPath);
+        if (!clearStandby && !overrideIdleDim && !overridePixelShift && !stripPaths) return this;
         var copy = (DisplayConfig)MemberwiseClone();
         if (clearStandby) copy.Standby = "off";
         if (phone?.IdleDimMin is { } d) copy.IdleDimMin = d;
         if (phone?.PixelShift is { } s) copy.PixelShift = s;
+        if (stripPaths) copy.Wallpaper = Wallpaper.ForPhone();
         return copy;
     }
     /// <summary>landscape, portrait or auto (follow the phone). In portrait the widgets are arranged automatically.</summary>
@@ -868,7 +902,7 @@ public sealed class DisplayConfig
     /// </summary>
     [JsonConverter(typeof(OptInBoolJsonConverter))]
     public bool PhoneCardEdit { get; set; }
-    /// <summary>default, amoled, midnight, warm, graphite, white, instrument, terminal, neumorphism, depth, umber, slate, paper or system (white in a light system theme, default in a dark one).</summary>
+    /// <summary>default, amoled, midnight, warm, graphite, white, instrument, terminal, neumorphism, depth, umber, slate, paper, fluent or system (white in a light system theme, default in a dark one).</summary>
     public string Theme { get; set; } = "default";
     /// <summary>The panel's typeface (Settings › Display › Font): "system" (the default), "rounded", "serif" or "mono", each a
     /// stack of fonts the phone already has. An uploaded font (Custom font) still wins for a widget that chooses it.</summary>
@@ -929,7 +963,7 @@ public sealed class DisplayConfig
     // a hand-edited number or object reads as "none" instead of stopping the whole file from loading
     [JsonConverter(typeof(LenientStringJsonConverter))]
     public string ControlsSide { get; set; } = "none";
-    /// <summary>How the panel shows its pages: dots, auto (a bar with each page's icon and name while the dots are used), bar (always, with its own strip of the screen) or hidden (no dots: swipe, and hold an empty spot for all pages).</summary>
+    /// <summary>How the panel shows its pages: dots, auto (a bar with each page's icon and name while the dots are used), bar (always, with its own strip of the screen), rail (icon-only Fluent side rail) or hidden (no dots: swipe, and hold an empty spot for all pages).</summary>
     public string PageBar { get; set; } = "dots";
     /// <summary>Where the page bar goes: bottom (the top with <see cref="ControlsTop"/>, the edge of <see cref="ControlsSide"/>), left or right.</summary>
     public string PageBarSide { get; set; } = "bottom";
@@ -938,6 +972,9 @@ public sealed class DisplayConfig
     // a hand-edited number or object reads as "slide" instead of stopping the whole file from loading
     [JsonConverter(typeof(LenientStringJsonConverter))]
     public string PageAnimation { get; set; } = "slide";
+    /// <summary>Page swipe axis: "horizontal" (default) or "vertical" (up/down translateY swipe).</summary>
+    [JsonConverter(typeof(LenientStringJsonConverter))]
+    public string PageSwipeDirection { get; set; } = "horizontal";
     /// <summary>How far a finger slides sideways before the page starts to turn (#1875): "normal" (the browser's own pan,
     /// a few pixels; the default), "short" (about 3 mm) or "long" (a sixth of the page), which keep a tap whose finger
     /// slips a tap, or "off" (only the dots, the page bar and the volume keys turn the page). Anything else reads as
@@ -1244,9 +1281,15 @@ public sealed class AntigravityConfig
     public bool Sessions { get; set; }
     /// <summary>Show each Antigravity chat's title from its local annotation file on the phone (off by default).</summary>
     public bool ShareSessionTitles { get; set; }
-    /// <summary>Show mutating and external Antigravity tool calls on the phone with Allow / Deny (needs the Antigravity
-    /// PreToolUse hook in ~/.gemini/config/hooks.json; off by default).</summary>
+    /// <summary>Show Antigravity prompts on the phone (needs the Antigravity PreToolUse hook in ~/.gemini/config/hooks.json; off by default).</summary>
     public bool PhoneApprovals { get; set; }
+    /// <summary>Which Antigravity PreToolUse calls reach the phone: "questions" (ask_question only, default — never
+    /// blocks commands/edits in Full Access mode) or "all" (questions plus mutating/external tool calls).</summary>
+    public string PhoneApprovalMode { get; set; } = "questions";
+    /// <summary>Seconds to wait for an Antigravity question answer (synced on PC &amp; phone) before failing open to the IDE dialog (10–300, default 120).</summary>
+    public int QuestionTimeoutSec { get; set; } = 120;
+    /// <summary>Show recent Antigravity messages and tool steps from its local transcript on the phone (off by default).</summary>
+    public bool ShareConversation { get; set; }
 }
 
 public sealed class ZcodeConfig
@@ -1856,10 +1899,12 @@ public sealed class PhoneMicConfig
     /// <summary>The first active playback device whose name contains this (Windows; on Linux the agent makes its own microphone).</summary>
     public string Endpoint { get; set; } = "CABLE Input";
     /// <summary>Audio kept buffered before playing (ms); more piles up only to <see cref="MaxBufferMs"/>.</summary>
-    public int LatencyMs { get; set; } = 50;
-    public int MaxBufferMs { get; set; } = 150;
+    public int LatencyMs { get; set; } = 30;
+    public int MaxBufferMs { get; set; } = 120;
     /// <summary>Linear gain (1 = as captured).</summary>
     public double Gain { get; set; } = 1;
+    /// <summary>AI noise suppression (RNNoise) on the PC agent; enabled by default, toggleable live.</summary>
+    public bool NoiseSuppression { get; set; } = true;
     /// <summary>scrcpy-server 5.0.1 (empty: "scrcpy-server" next to the agent or next to the config file).</summary>
     public string? ServerPath { get; set; }
     /// <summary>Starts muted (the phone's Control Deck button toggles it while the agent runs).</summary>
@@ -1871,6 +1916,43 @@ public sealed class PhoneMicConfig
     /// </summary>
     [JsonConverter(typeof(OptInBoolJsonConverter))]
     public bool Bluetooth { get; set; }
+    /// <summary>When true (default), only captures from the phone mic while a PC app actively opens the virtual microphone.</summary>
+    public bool OnDemand { get; set; } = true;
+    /// <summary>Grace period (seconds) after PC apps stop using the virtual microphone before stopping scrcpy on the phone.</summary>
+    public int IdleReleaseSec { get; set; } = 5;
+}
+
+/// <summary>Native PhoneBox Android camera streaming + Windows 11 Virtual Camera settings.</summary>
+public sealed class PhoneWebcamConfig
+{
+    /// <summary>When true, Windows apps opening "PhoneBox Camera" automatically wake the phone camera and release it when idle.</summary>
+    public bool AutoOnDemand { get; set; } = true;
+    /// <summary>"auto" (1080p30 on USB, 720p30 on Wi-Fi), "720p", or "1080p".</summary>
+    public string Quality { get; set; } = "auto";
+    /// <summary>Default camera lens: "front" or "back".</summary>
+    public string Facing { get; set; } = "front";
+    /// <summary>Show native zero-bandwidth TextureView viewfinder on the phone screen while streaming.</summary>
+    public bool Viewfinder { get; set; } = true;
+    /// <summary>Force rotation applied to the webcam video on the PC: -1 = auto (use the phone's reported rotation), otherwise 0/90/180/270 degrees CW.</summary>
+    public int RotationOverride { get; set; } = -1;
+    /// <summary>Force mirror (selfie flip) applied to the webcam video on the PC: null = auto (use the phone's reported mirror flag), true = mirror, false = no mirror.</summary>
+    public bool? MirrorOverride { get; set; } = null;
+}
+
+/// <summary>1-tap Sunshine (PC) + Moonlight/Artemis (Android) screen cast settings.</summary>
+public sealed class ScreenCastConfig
+{
+    public string SunshineServiceName { get; set; } = "SunshineService";
+    public string SunshineExePath { get; set; } = @"C:\Program Files\Sunshine\sunshine.exe";
+    public int Port { get; set; } = 47989;
+    /// <summary>Optional explicit Android package (e.g. com.limelight or com.limelight.noir); empty = auto-detect.</summary>
+    public string? MoonlightPackage { get; set; }
+    /// <summary>When true and AppId is set, launches directly into the paired app via ShortcutTrampoline.</summary>
+    public bool DirectLaunch { get; set; }
+    public string? AppId { get; set; }
+    public string AppName { get; set; } = "Desktop";
+    /// <summary>Automatically stop Sunshine & Moonlight when the user exits an active Moonlight stream back to PhoneBox.</summary>
+    public bool AutoStopOnExit { get; set; } = true;
 }
 
 public sealed class ObsConfig
@@ -2689,10 +2771,34 @@ public sealed partial class ConfigStore(string path)
     public string? SetPhoneMic(bool? on) =>
         SetSwitch(on, PhoneMicSwitch);
 
+    /// <summary>Switches Phone mic RNNoise AI noise suppression on or off under the settings lock.</summary>
+    public string? SetPhoneMicNoiseSuppression(bool? on) =>
+        SetSwitch(on, PhoneMicNoiseSuppressionSwitch);
+
+    /// <summary>Updates Phone webcam quality profile ("auto", "720p", "1080p") under the settings lock.</summary>
+    public string? SetPhoneWebcamQuality(string quality)
+    {
+        var norm = (quality ?? "auto").Trim().ToLowerInvariant();
+        if (norm is not ("auto" or "720p" or "1080p")) norm = "auto";
+        lock (_lock)
+        {
+            RefreshLocked();
+            if (UnreadableLocked()) return "The settings file could not be read; phone webcam quality was not changed.";
+            if (string.Equals(_config.PhoneWebcam.Quality, norm, StringComparison.OrdinalIgnoreCase)) return null;
+            if (KeepIgnoredLocked() is { } notKept) return notKept;
+            var cfg = JsonSerializer.Deserialize<AgentConfig>(JsonSerializer.Serialize(_config, WriteOpts), ReadOpts)!;
+            cfg.PhoneWebcam.Quality = norm;
+            try { WriteLocked(cfg); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return "The settings could not be written: " + ex.Message; }
+            return null;
+        }
+    }
+
     /// <summary>One saved setting that a key can switch without the settings page.</summary>
     private sealed record KeySwitch(string What, Func<AgentConfig, bool> Read, Action<AgentConfig, bool> Write);
     private static readonly KeySwitch NotifySoundSwitch = new("the notification sound", c => c.Display.NotifySound, (c, v) => c.Display.NotifySound = v);
     private static readonly KeySwitch PhoneMicSwitch = new("the phone mic", c => c.PhoneMic.Enabled, (c, v) => c.PhoneMic.Enabled = v);
+    private static readonly KeySwitch PhoneMicNoiseSuppressionSwitch = new("phone mic noise suppression", c => c.PhoneMic.NoiseSuppression, (c, v) => c.PhoneMic.NoiseSuppression = v);
 
     /// <summary>The last switches written, oldest first: the version each started from and made, and the value before it.</summary>
     private readonly List<(long Before, long After, KeySwitch Switch, bool Was)> _switched = [];
@@ -2996,17 +3102,18 @@ public sealed partial class ConfigStore(string path)
         c.Display.ToastSize = c.Display.ToastSize is < 100 or > 200 ? 100 : ApprovalTextSizeJsonConverter.Step(c.Display.ToastSize);
         c.Display.ToastBackground = c.Display.ToastBackground is { } background && HexColor().IsMatch(background) ? background.ToLowerInvariant() : "";
         c.Display.ToastTextColor = c.Display.ToastTextColor is { } textColor && HexColor().IsMatch(textColor) ? textColor.ToLowerInvariant() : "";
-        c.Display.Theme = c.Display.Theme is "amoled" or "midnight" or "warm" or "graphite" or "white" or "instrument" or "terminal" or "neumorphism" or "depth" or "umber" or "slate" or "paper" or "system" ? c.Display.Theme : "default";
+        c.Display.Theme = c.Display.Theme is "amoled" or "midnight" or "warm" or "graphite" or "white" or "instrument" or "terminal" or "neumorphism" or "depth" or "umber" or "slate" or "paper" or "fluent" or "system" ? c.Display.Theme : "default";
         c.Display.FontStyle = c.Display.FontStyle is "rounded" or "serif" or "mono" ? c.Display.FontStyle : "system";
         c.Display.Hour12 = Hour12JsonConverter.Normalize(c.Display.Hour12);
         c.Display.ArtTint = ArtTintJsonConverter.Normalize(c.Display.ArtTint);
         c.Display.WeekStart = c.Display.WeekStart is "auto" or "sunday" ? c.Display.WeekStart : "monday";
         c.Display.SensorTemperatureUnit = c.Display.SensorTemperatureUnit is "celsius" or "fahrenheit" ? c.Display.SensorTemperatureUnit : "weather";
         c.Display.NetworkSpeedUnit = c.Display.NetworkSpeedUnit is "bits" ? "bits" : "bytes";
-        c.Display.PageBar = c.Display.PageBar is "dots" or "auto" or "bar" or "hidden" ? c.Display.PageBar : "dots";
+        c.Display.PageBar = c.Display.PageBar is "dots" or "auto" or "bar" or "rail" or "hidden" ? c.Display.PageBar : "dots";
         c.Display.PageBarSide = c.Display.PageBarSide is "bottom" or "left" or "right" ? c.Display.PageBarSide : "bottom";
         c.Display.PageAnimation = c.Display.PageAnimation is "fade" or "zoom" ? c.Display.PageAnimation : "slide";
         c.Display.PageSwipe = c.Display.PageSwipe is "off" or "short" or "long" ? c.Display.PageSwipe : "normal";
+        c.Display.PageSwipeDirection = c.Display.PageSwipeDirection is "vertical" ? "vertical" : "horizontal";
         c.Display.ControlsSide = c.Display.ControlsSide is "left" or "right" ? c.Display.ControlsSide : "none";
         c.Display.IdleReturnSec = Math.Clamp(c.Display.IdleReturnSec, 0, 3600);
         c.Display.IdleDimMin = Math.Clamp(c.Display.IdleDimMin, 0, 1440);
@@ -3016,6 +3123,8 @@ public sealed partial class ConfigStore(string path)
         c.Display.Wallpaper.CropX = Math.Clamp(c.Display.Wallpaper.CropX, 0, 100);
         c.Display.Wallpaper.CropY = Math.Clamp(c.Display.Wallpaper.CropY, 0, 100);
         c.Display.Wallpaper.CropZoom = Math.Clamp(c.Display.Wallpaper.CropZoom, 100, 400);
+        c.Display.Wallpaper.WallpaperBasePath = Cap((c.Display.Wallpaper.WallpaperBasePath ?? "").Trim(), 512);
+        c.Display.Wallpaper.WallpaperForegroundPath = Cap((c.Display.Wallpaper.WallpaperForegroundPath ?? "").Trim(), 512);
         c.Display.UnreachableNightDelayMin = Math.Clamp(c.Display.UnreachableNightDelayMin, 1, 30);
         // a language the panel does not have falls back to following the phone / browser. Matched case-insensitively
         // so "PT-br" still resolves, but stored in its canonical casing: i18n.js looks pt-BR up by exact code.
@@ -3116,6 +3225,9 @@ public sealed partial class ConfigStore(string path)
         c.Pi ??= new();
         c.GentleShell ??= new();
         c.Antigravity ??= new();
+        c.Antigravity.PhoneApprovalMode = string.Equals(c.Antigravity.PhoneApprovalMode, "all", StringComparison.OrdinalIgnoreCase)
+            ? "all" : "questions";
+        c.Antigravity.QuestionTimeoutSec = Math.Clamp(c.Antigravity.QuestionTimeoutSec, 10, 300);
         c.Vibe ??= new(); // a hand-edited "vibe": null must not break the Vibe monitors
         c.Zcode ??= new(); // a hand-edited "zcode": null must not break the session monitor
         c.MiniMaxCode ??= new(); // a hand-edited "minimaxCode": null must not break the session monitor
@@ -3313,6 +3425,15 @@ public sealed partial class ConfigStore(string path)
         mic.MaxBufferMs = Math.Clamp(mic.MaxBufferMs, mic.LatencyMs + 20, 900);
         mic.Gain = double.IsFinite(mic.Gain) ? Math.Clamp(mic.Gain, 0, 8) : 1;
         mic.ServerPath = string.IsNullOrWhiteSpace(mic.ServerPath) ? null : mic.ServerPath.Trim();
+        mic.IdleReleaseSec = Math.Clamp(mic.IdleReleaseSec, 1, 60);
+        c.ScreenCast ??= new();
+        var sc = c.ScreenCast;
+        sc.SunshineServiceName = string.IsNullOrWhiteSpace(sc.SunshineServiceName) ? "SunshineService" : sc.SunshineServiceName.Trim();
+        sc.SunshineExePath = string.IsNullOrWhiteSpace(sc.SunshineExePath) ? @"C:\Program Files\Sunshine\sunshine.exe" : sc.SunshineExePath.Trim();
+        sc.Port = Math.Clamp(sc.Port, 1, 65535);
+        sc.MoonlightPackage = string.IsNullOrWhiteSpace(sc.MoonlightPackage) ? null : sc.MoonlightPackage.Trim();
+        sc.AppId = string.IsNullOrWhiteSpace(sc.AppId) ? null : sc.AppId.Trim();
+        sc.AppName = string.IsNullOrWhiteSpace(sc.AppName) ? "Desktop" : sc.AppName.Trim();
         c.Discord ??= new();
         c.Discord.ClientId = string.IsNullOrWhiteSpace(c.Discord.ClientId) ? null : c.Discord.ClientId.Trim();
         c.Discord.ClientSecret = string.IsNullOrWhiteSpace(c.Discord.ClientSecret) ? null : c.Discord.ClientSecret.Trim();

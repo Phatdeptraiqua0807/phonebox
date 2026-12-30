@@ -7,6 +7,7 @@ import './appearance.js';
 import { depthMotion } from './theme-depth.js';
 import { refreshAccess, startBrowserPanel } from './browser.js';
 import { cardEditActive, cardEditCheck, cardEditRebuilt, exitCardEdit, startCardEdit } from './card-edit.js';
+import { closeTouchpadMode, isTouchpadModeActive } from './touchpad-mode.js';
 import './tones.js';
 import { batteryReminder } from './battery-reminder.js';
 import { newYearFireworks } from './fireworks.js';
@@ -15,46 +16,8 @@ import { watchOtherPcs } from './other-pcs.js';
 import { notifyVoice, stopNotifyVoice } from './notify-voice.js';
 import { activeQuotaWindow } from './quota-active-hours.js';
 import { cached } from './widgets/helpers.js';
-import './widgets/basic.js';
+import { ensureWidgetModules } from './widget-loader.js';
 import { closeFolder, folderGlyph, isFolder, openFolder } from './folder.js';
-import './widgets/stack.js';
-import './widgets/time.js';
-import './widgets/pc.js';
-import './widgets/sky.js';
-import './widgets/web.js';
-import './widgets/photos.js';
-import './widgets/controls.js';
-import './widgets/console.js';
-import './widgets/numpad/widget.js';
-import './widgets/dictate.js';
-import './widgets/camera.js';
-import './widgets/spectrum.js';
-import './widgets/games.js';
-import './widgets/steam-library.js';
-import './widgets/lyrics.js';
-import './widgets/clipboard.js';
-import './widgets/prayer-times.js';
-import './widgets/slack.js';
-import './widgets/trello.js';
-import './widgets/gitea.js';
-import './widgets/mail.js';
-import './widgets/klipper.js';
-import './widgets/github-stars.js';
-import './widgets/hermes.js';
-import './widgets/bambu.js';
-import './widgets/octoprint.js';
-import './widgets/truenas.js';
-import './widgets/websites.js';
-import './widgets/jellyfin.js';
-import './widgets/isp.js';
-import './widgets/lights.js';
-import './widgets/computer-time.js';
-import './widgets/pet.js';
-import './widgets/phoneapps.js';
-import './widgets/phone-queue.js';
-import './widgets/ha-voice.js';
-import './widgets/plugin.js';
-import './widgets/basalt.js';
 
 // PhoneBox desk panel. Pages are grids of widgets, designed in the agent's settings page.
 // A phone is 12 × 6. A tablet keeps the 12 columns and adds rows, so the page holds more widgets.
@@ -102,7 +65,7 @@ export const $ = (id) => document.getElementById(id);
 // The native bridge (window.Android) is in every frame, sandboxed widgets included, so each call carries a key that only
 // the panel's own frames receive (MainActivity.bridgeKey). This wrapper adds it.
 const BRIDGE = ['weatherLocation', 'battery', 'buzz', 'buzzAtStrength', 'haptic', 'is24Hour', 'pcs', 'connectionSettings', 'selectPc', 'forgetPc', 'setPcLook', 'setBrightness', 'setHomeScreen', 'setCallScreen', 'setOrientation',
-  'setPinned', 'setVolumeKeys', 'graphics', 'setGraphics', 'setStandby', 'setHostLocked', 'setLanguage', 'transport', 'sensors', 'version', 'canListen', 'listen', 'stopListening', 'cancelListening', 'setBluetoothMic', 'trackpad', 'trackpadDrop', 'screenVideo', 'screenVideoPlace', 'screenVideoStop', 'clipboardText', 'setClipboardText', 'postClipboard', 'canWake', 'wakePc', 'openBridge', 'openPhoneMedia', 'phoneMedia', 'phoneMediaArt', 'phoneMediaControl', 'phoneMediaPlayers', 'phoneMediaPlayerIcon', 'selectPhoneMediaPlayer', 'openPhoneMediaPlayer', 'setPhoneMediaPlayerOrder', 'phoneQueue', 'phoneQueuePlay', 'phoneAudio', 'phoneVolume', 'phoneMute', 'openGitHubPullRequest', 'openGitHubPullRequestHost', 'openYouTubeVideo', 'nextAlarm', 'openAlarms', 'setTorch',
+  'setPinned', 'setVolumeKeys', 'graphics', 'setGraphics', 'setStandby', 'setHostLocked', 'setLanguage', 'transport', 'sensors', 'version', 'canListen', 'listen', 'stopListening', 'cancelListening', 'setBluetoothMic', 'trackpad', 'trackpadDrop', 'screenVideo', 'screenVideoPlace', 'screenVideoStop', 'hasNativePhoneMedia', 'phoneCamViewfinder', 'clipboardText', 'setClipboardText', 'postClipboard', 'canWake', 'wakePc', 'openBridge', 'openPhoneMedia', 'phoneMedia', 'phoneMediaArt', 'phoneMediaControl', 'phoneMediaPlayers', 'phoneMediaPlayerIcon', 'selectPhoneMediaPlayer', 'openPhoneMediaPlayer', 'setPhoneMediaPlayerOrder', 'phoneQueue', 'phoneQueuePlay', 'phoneAudio', 'phoneVolume', 'phoneMute', 'openGitHubPullRequest', 'openGitHubPullRequestHost', 'openYouTubeVideo', 'nextAlarm', 'openAlarms', 'setTorch',
   'phoneApps', 'appInfo', 'appBadges', 'launchApp', 'updateApp', 'fromPlay', 'postHaVoice', 'cancelHaVoice', 'postOpencodeChat', 'cancelOpencodeChat', 'speakHaVoice', 'speakNotification', 'stopHaVoice', 'systemTheme', 'pluginRecovery', 'canMinimize', 'minimizePanel', 'watchOtherPcs'];
 export const bridge = typeof Android === 'undefined' ? null : Object.fromEntries(BRIDGE.filter((m) => typeof Android[m] === 'function')
   .map((m) => [m, (...args) => Android[m](window.__phoneboxKey || '', ...args)]));
@@ -128,7 +91,7 @@ export const FALLBACK_PAGES = [{
 export const DEFAULT_CFG = {
   weather: { city: 'Tallinn', lat: 59.437, lon: 24.745, unit: 'celsius', model: '' },
   night: { enabled: true, start: '00:30', end: '07:30', brightness: 0.02 },
-  display: { showSeconds: true, computerTimeZone: false, idleReturnSec: 90, vibrate: true, confirmHighRiskSecondTap: true, finishToast: true, finishToastSec: 3, finishStyle: 'banner', finishSound: false, approvalSound: false, notifySound: false, notifySpeak: false, tapSound: false, minimizeButton: false, finishTone: 'rising', approvalTone: 'beeps', notifyTone: 'beeps', notifyWith: 'both', finishSoundVolume: 70, volumeKeys: true, vibratePageWrap: true, otherPcsAsking: false, nightWhenUnreachable: false, unreachableNightDelayMin: 5, controlsSide: 'none', pageBar: 'dots', pageBarSide: 'bottom' },
+  display: { showSeconds: true, computerTimeZone: false, idleReturnSec: 0, idleDimMin: 5, vibrate: true, confirmHighRiskSecondTap: true, finishToast: true, finishToastSec: 3, finishStyle: 'banner', finishSound: false, approvalSound: false, notifySound: false, notifySpeak: false, tapSound: false, minimizeButton: false, finishTone: 'rising', approvalTone: 'beeps', notifyTone: 'beeps', notifyWith: 'both', finishSoundVolume: 70, volumeKeys: true, vibratePageWrap: true, otherPcsAsking: false, nightWhenUnreachable: false, unreachableNightDelayMin: 5, controlsSide: 'none', pageBar: 'dots', pageBarSide: 'bottom' },
   opencode: { alwaysCountdownSec: 10 },
   workBuddy: { alwaysCountdownSec: 10 },
   pages: FALLBACK_PAGES,
@@ -637,12 +600,12 @@ const ICONS = {
   'arrow-left-right': 'M8 3 4 7l4 4|M4 7h16|m16 21 4-4-4-4|M20 17H4',
   'arrow-down': 'M12 5v14|m19 12-7 7-7-7',
   'arrow-up': 'm5 12 7-7 7 7|M12 19V5',
-  'asterisk': 'M12 6v12|M17.196 9 6.804 15|m6.804 9 10.392 6',
+  'asterisk': 'M12 3v18|M19.794 7.5 4.206 16.5|M4.206 7.5 19.794 16.5',
   'battery': 'M4 7h12a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-6a2 2 0 0 1 2 -2z|M22 11L22 13',
   'bed': 'M2 4v16|M2 8h18a2 2 0 0 1 2 2v10|M2 17h20|M6 8v9',
   'bell': 'M10.268 21a2 2 0 0 0 3.464 0|M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326',
   'bell-off': 'M10.268 21a2 2 0 0 0 3.464 0|M17 17H4a1 1 0 0 1-.74-1.673C4.59 13.956 6 12.499 6 8a6 6 0 0 1 .258-1.742|m2 2 20 20|M8.668 3.01A6 6 0 0 1 18 8c0 2.687.77 4.653 1.707 6.05',
-  'bot': 'M12 8V4H8|M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2z|M2 14h2|M20 14h2|M15 13v2|M9 13v2',
+  'bot': 'M12 7V3H8|M5.5 7h13a2.5 2.5 0 0 1 2.5 2.5v9a2.5 2.5 0 0 1 -2.5 2.5h-13a2.5 2.5 0 0 1 -2.5 -2.5v-9a2.5 2.5 0 0 1 2.5 -2.5z|M1.5 14h1.5|M21 14h1.5|M15.5 12.8v2.4|M8.5 12.8v2.4',
   'brush': 'm9.06 11.9 8.07-8.06a2.85 2.85 0 1 1 4.03 4.03l-8.06 8.08|M7.07 14.94c-1.66 0-3 1.35-3 3.02 0 1.33-2.5 1.52-2 2.02 1.08 1.1 2.49 2.02 4 2.02 2.2 0 4-1.8 4-4.04a3.01 3.01 0 0 0-3-3.02z',
   'clipboard': 'M9 2h6a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-6a1 1 0 0 1 -1 -1v-2a1 1 0 0 1 1 -1z|M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h2',
   'zoom-out': 'M3 11a8 8 0 1 0 16 0a8 8 0 1 0 -16 0|M21 21L16.65 16.65|M8 11L14 11',
@@ -1110,9 +1073,9 @@ export function chart(canvas, series, opts = {}) {
   if (!box[0]) return;
   const [g, w, hh, dpr] = sizeCanvas(canvas, box);
   g.clearRect(0, 0, w, hh);
-  const white = document.body.dataset.theme === 'white', strong = highContrast();
+  const white = document.body.dataset.theme === 'white', fluent = document.body.dataset.theme === 'fluent', strong = highContrast();
   if (opts.grid) {
-    g.strokeStyle = strong ? '#666' : white ? '#bcbcbc' : 'rgba(255,255,255,0.06)';
+    g.strokeStyle = strong ? '#666' : white ? '#bcbcbc' : fluent ? 'rgba(15,23,42,0.09)' : 'rgba(255,255,255,0.06)';
     g.lineWidth = 1;
     for (let i = 1; i < 4; i++) { const y = Math.round((hh * i) / 4) + 0.5; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
   }
@@ -1136,7 +1099,7 @@ export function chart(canvas, series, opts = {}) {
     g.lineTo(x0, hh);
     g.closePath();
     const grad = g.createLinearGradient(0, 0, 0, hh);
-    grad.addColorStop(0, s.color + (white ? '18' : '55'));
+    grad.addColorStop(0, s.color + (white ? '18' : fluent ? '30' : '55'));
     grad.addColorStop(1, s.color + '00');
     g.fillStyle = grad;
     g.fill();
@@ -2498,9 +2461,18 @@ export const mediaHtml = () => `
     <div class="m-phone-players" hidden></div>
     <button class="m-swap" hidden data-i18n-aria="w.mediaSwitch" data-i18n-title="w.mediaSwitch"><svg class="sw-pc" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v11H3zm5 13h8v2H8z"/></svg><svg class="sw-ph" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm4 17a1 1 0 1 0 0-2 1 1 0 0 0 0 2z"/></svg></button>
   </div>
+  <div class="m-lyrics-stage" aria-live="off"></div>
   <div class="m-top">
     <div class="art-wrap"><img class="art" alt=""><div class="art-ph">♪</div></div>
     <div class="m-text"><div class="m-app"><span class="m-source-icon" aria-hidden="true"></span><span class="m-app-name">Media</span></div><div class="m-title">${t('w.nothingPlaying')}</div><div class="m-artist">${t('w.startOnPc')}</div></div>
+    <div class="m-pill-pair">
+      <button type="button" class="m-pill-btn m-act-expand" aria-label="Expand lyrics" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9V5h4M15 5h4v4M19 15v4h-4M9 19H5v-4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button type="button" class="m-pill-btn m-act-more" aria-label="More options" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.5" cy="12" r="1.75" fill="currentColor"/><circle cx="12" cy="12" r="1.75" fill="currentColor"/><circle cx="17.5" cy="12" r="1.75" fill="currentColor"/></svg>
+      </button>
+    </div>
   </div>
   <div class="m-lyric" hidden></div>
   <div class="m-progress"><div class="bar" role="slider" tabindex="0" aria-label="Position" aria-valuemin="0"><div class="fill"></div><div class="scrub-tip" aria-hidden="true">0:00</div></div><div class="times"><span class="m-pos">0:00</span><span class="m-dur">0:00</span></div></div>
@@ -2509,6 +2481,7 @@ export const mediaHtml = () => `
     <button class="ic play" data-media="playpause">
       <svg class="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
       <svg class="i-pause" viewBox="0 0 24 24"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>
+      <span class="m-play-lbl"></span>
     </button>
     <button class="ic" data-media="next"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l10.5-7z"/></svg></button>
     <div class="vol">
@@ -2669,6 +2642,7 @@ export function notifyTransitions(sessions, changes = null) {
       nextBusyAt.set(s.id, at);
     }
     if (workLoaded && (codexFinished || (s.tool !== 'codex' && becameIdle))) {
+      undim();
       buzzCompletion();
       if (cfg.display?.finishToast !== false) {
         const done = t('panel.sessionFinished', { name: s.name });
@@ -2678,6 +2652,8 @@ export function notifyTransitions(sessions, changes = null) {
       finished++;
     } else if (workLoaded && before && before !== s.status) {
       if (s.status === 'waiting') {
+        undim();
+        if (nightOn) { wakeUntil = Date.now() + 60_000; setNight(false); }
         buzz('0,90,90,90,90,160');
         const what = s.waitingFor || t('panel.needsInput');
         if (finishCard()) sessionCard(s, 'wait', t('panel.card.needsInput'), s.waitingFor || '', s.name + ': ' + what);
@@ -2688,10 +2664,12 @@ export function notifyTransitions(sessions, changes = null) {
       // finish toast off), and a feed that went quiet (unknown) says nothing: the row's STALE badge
       // shows it, and a lost feed is not a finished turn.
       else if (s.tool === 'workbuddy' && before === 'busy' && s.status === 'failed') {
+        undim();
         buzz('0,90,90,90,90,160');
         if (finishCard()) sessionCard(s, 'err', t('sess.failed'), '', s.name + ': ' + t('sess.failed'));
         else toast(t('sess.failed'), 'err', s.name);
       } else if (s.tool === 'workbuddy' && before === 'busy' && (s.status === 'completed' || s.status === 'stopped')) {
+        undim();
         buzzCompletion();
         // the turn's own record of what it touched: "changed 3 files · +127 −40" says whether it is worth a look,
         // which "finished" alone cannot. The agent sends it only while that chat's steps are shared. Both facts go
@@ -3098,7 +3076,29 @@ function stillOpen(items) {
 // would otherwise lock a card the agent still accepts, and one too slow would ring a card
 // back that the agent has already let go.
 let agentOffset = 0;
-const approvalNow = () => Date.now() + agentOffset;
+export const approvalNow = () => Date.now() + agentOffset;
+export const isApprovalSubmitting = (id) => submitting.has(id);
+
+export let selectedAiSessionId = null;
+export function selectAiSession(id) {
+  selectedAiSessionId = id || null;
+  emit('ai-select');
+}
+
+export function hasAiLiveOnPage(pi = curPage) {
+  return mounted.some((m) => m.pi === pi && m.def?.type === 'ai-live')
+    || !!(pages[pi]?.widgets || []).some((w) => w.type === 'ai-live');
+}
+
+export function findAiLivePage() {
+  return pages.findIndex((p) => (p.widgets || []).some((w) => w.type === 'ai-live'));
+}
+
+const approvalTickListeners = new Set();
+export function onApprovalsTick(fn) {
+  approvalTickListeners.add(fn);
+  return () => approvalTickListeners.delete(fn);
+}
 
 let approvalBusy = false;
 
@@ -3143,6 +3143,7 @@ export function renderApproval() {
     approvalShown = null;
     detailExpanded = false;
     stopAlwaysCountdown();
+    emit('approvals');
     return;
   }
   if (approvalShown !== a.id) {
@@ -3159,6 +3160,10 @@ export function renderApproval() {
     if (cfg.display?.approvalSound) playConfiguredSound('approval', cfg.display.finishSoundVolume ?? 70);
     if (nightOn) { wakeUntil = Date.now() + 60_000; setNight(false); }
     buzz('0,120,80,120,80,240');
+    const aiPage = findAiLivePage();
+    if (aiPage >= 0 && !hasAiLiveOnPage(curPage) && !nightOn) {
+      goPage(aiPage, false, false, true);
+    }
     // A prompt whose answer is still in flight comes back locked: it can be shown again while its own post runs.
     // The Send button and the typed draft belong to the previous question: this one starts clean.
     $('apAllow').disabled = $('apDeny').disabled = $('apAlways').disabled = $('apSkip').disabled = $('apCustomSend').disabled = submitting.has(a.id);
@@ -3240,10 +3245,17 @@ export function renderApproval() {
   const pattern = !asking && a.always && a.alwaysPattern ? t('panel.alwaysSaves', { pattern: a.alwaysPattern }) : '';
   $('apPattern').textContent = pattern;
   $('apPattern').hidden = !pattern;
+  const onOrGoingToAi = hasAiLiveOnPage(curPage) || (goingTo && hasAiLiveOnPage(goingTo.page));
+  if (onOrGoingToAi && !nightOn) {
+    box.hidden = true;
+    emit('approvals');
+    return;
+  }
   box.hidden = false;
   fitApproval();
   requestAnimationFrame(fitApproval); // the panel's own layout (docked bars) settles a frame later
   tickApproval();
+  emit('approvals');
 }
 
 // Approval card text size (#1924): the chosen scale, lowered in steps of 10 % while the card would not fit the screen
@@ -3340,6 +3352,23 @@ function stopAlwaysCountdown() {
 }
 
 export function tickApproval() {
+  if (approvals.length) {
+    const now = approvalNow();
+    const expired = approvals.filter((x) => typeof x.expiresAt === 'number' && x.expiresAt <= now);
+    for (const fn of approvalTickListeners) { try { fn(); } catch (_) {} }
+    if ($('approval').hidden) {
+      for (const ex of expired) {
+        if (ex._expTimer) continue;
+        ex._expTimer = true;
+        const expiredId = ex.id;
+        setTimeout(() => {
+          const i = approvals.findIndex((x) => x.id === expiredId && x.expiresAt <= approvalNow());
+          if (i >= 0) { approvals.splice(i, 1); renderApproval(); }
+        }, 3000);
+      }
+      return;
+    }
+  }
   const a = approvals[0];
   if (!a || $('approval').hidden) return;
   const left = a.expiresAt - approvalNow();
@@ -3393,11 +3422,21 @@ setInterval(() => { if (!PREVIEW && !idle() && online !== false) loadApprovals()
 
 export async function decide(decision, value, label) {
   const a = approvals[0];
+  if (!a) return;
+  return decideApproval(a.id, decision, value, label);
+}
+
+export async function decideApproval(id, decision, value, label) {
+  const a = approvals.find((x) => x.id === id);
   if (!a || submitting.has(a.id)) return;
   haptic();
   submitting.add(a.id);
-  $('apAllow').disabled = $('apDeny').disabled = $('apAlways').disabled = $('apSkip').disabled = $('apCustomSend').disabled = true;
-  document.querySelectorAll('#apChoices .ap-opt').forEach((b) => { b.disabled = true; });
+  const onOverlay = approvals[0] && approvals[0].id === a.id && !$('approval').hidden;
+  if (onOverlay) {
+    $('apAllow').disabled = $('apDeny').disabled = $('apAlways').disabled = $('apSkip').disabled = $('apCustomSend').disabled = true;
+    document.querySelectorAll('#apChoices .ap-opt').forEach((b) => { b.disabled = true; });
+  }
+  emit('approvals');
   let accepted = false;
   try {
     // an answer carries its value as a second parameter; allow / always / deny / skip are plain flags
@@ -3405,6 +3444,7 @@ export async function decide(decision, value, label) {
     await api(`/approvals/${encodeURIComponent(a.id)}?${q}`, 'POST', 4000);
     accepted = true;
     if (decision === 'skip') { if (!a.reply) toast(t('panel.questionWaiting'), 'warn'); }
+    else if (decision === 'back') { /* silent instant step-back; previous question arrives immediately */ }
     else if (decision === 'answer') toast(t('panel.answered', { answer: label || value || '' }), 'ok');
     else toast(t(decision === 'allow' ? 'panel.allowedTool' : decision === 'always' ? 'panel.allowedAlways' : 'panel.deniedTool', { tool: a.tool }), decision === 'deny' ? 'err' : 'ok');
   } catch (_) { toast(t('panel.alreadyAnswered'), 'warn'); }
@@ -3416,27 +3456,25 @@ export async function decide(decision, value, label) {
     // moved on to another approval while this one was in flight, and unlocking that one would let a second
     // answer go out for a prompt whose own post is still running. Allow always stays locked while its own
     // countdown for this card is still running — a failed post does not arm it early.
+    const current = approvals.find((x) => x.id === a.id);
+    if (current && typeof current.expiresAt === 'number' && current.expiresAt <= approvalNow()) {
+      const expiredId = a.id;
+      setTimeout(() => {
+        const i = approvals.findIndex((x) => x.id === expiredId && x.expiresAt <= approvalNow());
+        if (i >= 0) { approvals.splice(i, 1); renderApproval(); }
+      }, 3000);
+      emit('approvals');
+      return;
+    }
     if (approvals[0] && approvals[0].id === a.id) {
       const stillCounting = approvalShown === a.id && alwaysCountdown !== null;
       clearConfirmAllow();
-      // an expired card stays dark: the agent refuses its answers, so
-      // a failed post must not light the buttons back up. It still
-      // schedules its own exit: tickApproval skips locked cards, so
-      // without this the dark card would sit here until the next
-      // successful list request lets it go.
-      if (approvals[0].expiresAt <= approvalNow()) {
-        const expiredId = a.id;
-        setTimeout(() => {
-          const i = approvals.findIndex((x) => x.id === expiredId && x.expiresAt <= approvalNow());
-          if (i >= 0) { approvals.splice(i, 1); renderApproval(); }
-        }, 3000);
-        return;
-      }
       $('apAllow').disabled = $('apDeny').disabled = $('apSkip').disabled = $('apCustomSend').disabled = false;
       $('apAllow').textContent = t('panel.allow');
       $('apAlways').disabled = stillCounting;
       document.querySelectorAll('#apChoices .ap-opt').forEach((b) => { b.disabled = false; });
     }
+    emit('approvals');
     return;
   }
   // The typed draft is cleared only while this card is still the one on screen: a late success (the post landed
@@ -3449,6 +3487,9 @@ export async function decide(decision, value, label) {
   if (answered.size > answeredCap) answered.delete(answered.values().next().value);
   approvals = approvals.filter((x) => x.id !== a.id);
   renderApproval();
+  if (a.kind === 'question' && (decision === 'answer' || decision === 'back')) {
+    setTimeout(() => { if (!PREVIEW && online !== false) loadApprovals(); }, 60);
+  }
 }
 // A high-risk write (judged by the agent, the card only carries the flag) does
 // not allow on the first tap: the tapped control becomes a "tap again to
@@ -3571,7 +3612,7 @@ export function handleEvent(e) {
 export const WIDGET_ICONS = { equalizer: '🎚️', phoneapps: '📱', camera: '📹', dictate: '🎙️', spectrum: '📶', 'app-console': '🎛️', discord: '💬', 'discord-bar': '🔊', 'discord-chat': '🗨️', 'discord-pings': '📣', steam: '👥', 'steam-activity': '🔔', slack: '💼', bambu: '🖨️', klipper: '🖨️', octoprint: '🖨️', truenas: '🗄️', isp: '🌐', lights: '💡', websites: '🌐', trello: '🗂️', mail: '✉️', jellyfin: '🎬', rules: '⚡', chargecare: '🔋', nextup: '⏭️', moon: '🌙', wordclock: '🔤', clock: '🕒', weather: '⛅', forecast: '🌦️', media: '🎵', 'audio-devices': '🎧', clipboard: '📋', 'computer-time': '⌛', lyrics: '🎤', stat: '📈', gauge: '⏲️', chart: '📊', meters: '💾', gpu: '🎮', games: '🕹️', quotas: '✳️', sessions: '🤖', 'llama-swap': '🦙', 'hermes-office': '☿',
   github: '🐙', gitea: '🍵', 'github-stars': '⭐', processes: '⚙️', shortcuts: '🎛️', button: '🔘', worldclock: '🌍', calendar: '📅', pomodoro: '🍅', focushistory: '📈', countdown: '⏳', note: '📝', command: '💻', 'ha-voice': '🎙️',
   push: '📡', mqtt: '🛰️', inbox: '📬', label: '🔤', analog: '🕰️', progress: '📆', stopwatch: '⏱️', timer: '⏲️', alarm: '⏰', counter: '🔢', pet: '💧', breathe: '🫁', quote: '💬',
-  checklist: '✅', battery: '🔋', topprocs: '🔥', quotaring: '🎯', volume: '🔊', sun: '🌅', air: '🍃', 'prayer-times': '🕌', hackernews: '📰', hadash: '🏡', feeds: '🗞️', photos: '🖼️', exchange: '💱', crypto: '🪙', image: '🖼️', pcswitch: '🖥️', pagebuttons: '🧭', 'plex-queue': '🎛️', 'phone-queue': '🎛️', 'plex-playlists': '🎶', 'spotify-library': '🎶' };
+  checklist: '✅', battery: '🔋', topprocs: '🔥', quotaring: '🎯', volume: '🔊', sun: '🌅', air: '🍃', 'prayer-times': '🕌', hackernews: '📰', hadash: '🏡', feeds: '🗞️', photos: '🖼️', exchange: '💱', crypto: '🪙', image: '🖼️', pcswitch: '🖥️', pagebuttons: '🧭', 'plex-queue': '🎛️', 'phone-queue': '🎛️', 'plex-playlists': '🎶', 'spotify-library': '🎶', 'fluent-home': '🪟', 'ai-live': '✨' };
 
 // ================================================================= pages
 export const pager = $('pager');
@@ -3695,13 +3736,19 @@ function mountWidget(p, pi, w, def, at, cols, place) {
 function updateWidgets(next, viewport, designed, theme) {
   const plan = [], kept = new Set();
   for (let pi = 0; pi < next.length; pi++) {
+    const st = pageState[pi];
+    if (!st || !st.mounted) {
+      // Page is lazy (not yet visited): keep it unmounted and just store its updated widget list.
+      plan.push({ layout: null, want: [], touched: false, lazy: true });
+      continue;
+    }
     const layout = pageLayout(next[pi], viewport, designed);
     const old = mounted.filter((m) => m.pi === pi), ids = new Set();
     const want = [];
     let last = -1;
     for (const w of next[pi].widgets) {
       const def = widgetDef(w.type), at = def && layout.at(w);
-      if (!at) continue;
+      if (!at) return false;
       if (!w.id || ids.has(w.id)) return false;
       ids.add(w.id);
       const key = widgetKey(w, w.options || {}, at, layout.cols), keys = shortcutsOf(w);
@@ -3713,7 +3760,7 @@ function updateWidgets(next, viewport, designed, theme) {
       }
       want.push({ w, def, at, m: old[i] });
     }
-    plan.push({ layout, want, touched: old.some((m) => !kept.has(m)) || want.some((x) => !x.m) });
+    plan.push({ layout, want, touched: old.some((m) => !kept.has(m)) || want.some((x) => !x.m), lazy: false });
   }
   closeSheet();
   const gone = mounted.filter((m) => !kept.has(m));
@@ -3722,8 +3769,12 @@ function updateWidgets(next, viewport, designed, theme) {
     try { m.inst.destroy?.(); } catch (_) {}
     m.ctx.box.remove();
   }
-  plan.forEach(({ layout, want, touched }, pi) => {
+  plan.forEach(({ layout, want, touched, lazy }, pi) => {
     pages[pi].widgets = next[pi].widgets;
+    if (lazy) {
+      if (pageState[pi]) { pageState[pi].viewport = viewport; pageState[pi].designed = designed; }
+      return;
+    }
     if (!touched) return;
     const grid = grids[pi];
     if (viewport.portrait) grid.style.gridTemplateRows = `repeat(${layout.rows}, minmax(0, 1fr))`;
@@ -3748,26 +3799,92 @@ function updateWidgets(next, viewport, designed, theme) {
   return true;
 }
 
-// A start shows one page, but the browser works out the style and layout of all of them before the first picture, which
-// took a quarter of the start with a dozen pages. So a new layout leaves the pages further off out of it (.later, style.css)
-// until the panel stands, then takes them in one by one; one that is opened or becomes a neighbour comes in at once.
-let laterTimer = 0;
+// True lazy page mounting: unused pages keep an empty lightweight <section class="page later"> shell and
+// neither load their widget JS modules nor build their DOM until the user actually visits them.
+let layoutGen = 0;
+let pageState = [];
 const takeIn = (pi) => grids[pi]?.parentElement?.classList.remove('later');
-function takeInNear(pi) {
-  for (const i of [pi - 1, pi, pi + 1]) takeIn(pi < mainCount ? (i + mainCount) % mainCount : i); // around the ends too: a ring
+
+function kickDataForMounted(newItems) {
+  if (!newItems.length) return;
+  const needs = new Set();
+  for (const m of newItems) for (const k of m.def.needs) needs.add(k);
+  if (needs.has('weather') && !D.weather) loadWeather();
+  if (online) {
+    if (needs.has('quotas') && !D.quotas) loadQuotas();
+    if (needs.has('work') && !D.work) loadWork();
+    if (needs.has('procs')) loadProcs();
+    if (needs.has('calendar') && !D.calendar) loadCalendar();
+    if (needs.has('llamaswap') && !D.llamaswap) loadLlamaSwap();
+    if (needs.has('basalt') && !D.basalt) loadBasalt();
+  }
 }
-function takeInLater() {
-  clearTimeout(laterTimer);
-  laterTimer = setTimeout(function next() {
-    const sec = pager.querySelector('.page.later');
-    if (!sec) return;
+
+function finishPageMount(pi, gen) {
+  const st = pageState[pi];
+  if (!st || gen !== layoutGen || st.mounted) return;
+  const p = pages[pi];
+  const grid = grids[pi];
+  if (!p || !grid) return;
+  const layout = pageLayout(p, st.viewport, st.designed);
+  if (st.viewport.portrait) {
+    grid.style.gridTemplateColumns = `repeat(${layout.cols}, minmax(0, 1fr))`;
+    grid.style.gridTemplateRows = `repeat(${layout.rows}, minmax(0, 1fr))`;
+  }
+  let glass = false;
+  const added = [];
+  for (const w of p.widgets) {
+    const def = widgetDef(w.type);
+    if (!def) continue;
+    const at = layout.at(w);
+    if (!at) continue;
+    const m = mountWidget(p, pi, w, def, at, layout.cols, (box) => grid.appendChild(box));
+    if (m.ctx.appearance.style === 'glass') glass = true;
+    mounted.push(m);
+    added.push(m);
+  }
+  st.mounted = true;
+  st.mounting = false;
+  const sec = grid.parentElement;
+  if (sec) {
+    sec.classList.toggle('has-glass', glass);
     sec.classList.remove('later');
-    laterTimer = setTimeout(next, 250);
-  }, 1500);
+  }
+  reflowPage(pi);
+  repaintWidgets();
+  paintNoteAlerts();
+  applyCustomFont();
+  for (const m of added) {
+    m.dirty = false;
+    for (const k of m.def.needs) runUpdate(m, k);
+  }
+  kickDataForMounted(added);
+}
+
+function ensurePageMounted(pi) {
+  if (pi < 0 || pi >= pages.length) return;
+  const st = pageState[pi];
+  if (!st || st.mounted || st.mounting) return;
+  const p = pages[pi];
+  if (!p) return;
+  st.mounting = true;
+  const gen = layoutGen;
+  const pending = ensureWidgetModules(p.widgets);
+  if (!pending) {
+    finishPageMount(pi, gen);
+    return;
+  }
+  pending.then(() => {
+    if (gen !== layoutGen) return;
+    finishPageMount(pi, gen);
+  }).catch(() => {
+    if (st && gen === layoutGen) st.mounting = false;
+  });
 }
 
 export function buildLayout() {
   const theme = applyTheme();
+  document.body.classList.toggle('pager-vertical', isVerticalPager());
   const enabled = (cfg.pages || []).filter((p) => p.enabled !== false && Array.isArray(p.widgets));
   const ordered = orderPages(enabled.length ? enabled : FALLBACK_PAGES);
   const next = ordered.pages;
@@ -3797,8 +3914,10 @@ export function buildLayout() {
   const prevId = pages[curPage]?.id;
   pages = next;
   mainCount = ordered.main;
+  layoutGen++;
   for (const m of mounted) { try { m.inst.destroy?.(); } catch (_) {} }
   mounted = [];
+  pageState = [];
   mirroredPage = -1; // drawn in their own places; the next tick swaps them again
   fullscreenWebFrames.clear();
   parkedFullscreenFrames.clear();
@@ -3815,25 +3934,9 @@ export function buildLayout() {
   pages.forEach((p, pi) => {
     const grid = h('div', 'grid');
     const pageAppearance = PhoneBoxAppearance.resolve(cfg.display?.appearance, p.appearance);
-    const layout = pageLayout(p, viewport, designed);
-    if (portrait) {
-      grid.style.gridTemplateColumns = `repeat(${layout.cols}, minmax(0, 1fr))`;
-      grid.style.gridTemplateRows = `repeat(${layout.rows}, minmax(0, 1fr))`;
-    }
-    let glass = false;
-    for (const w of p.widgets) {
-      const def = widgetDef(w.type);
-      if (!def) continue;
-      const at = layout.at(w);
-      if (!at) continue;
-      const m = mountWidget(p, pi, w, def, at, layout.cols, (box) => grid.appendChild(box));
-      if (m.ctx.appearance.style === 'glass') glass = true;
-      mounted.push(m);
-    }
+    pageState.push({ mounted: false, mounting: false, viewport, designed });
     grids.push(grid);
     const sec = h('section', 'page later' + (pi >= mainCount ? ' sub-page' : ''), grid);
-    // a page with a glass widget draws the glass mesh behind it (appearance.css); the other pages keep their background
-    sec.classList.toggle('has-glass', glass);
     // a page's own picture (photo background "A picture for this page"): drawn once, dimmed, over the wallpaper.
     // Without an uploaded picture nothing is drawn, so the page keeps the wallpaper behind every page.
     if (p.photoBg?.enabled && p.photoBg.source === 'image') {
@@ -3873,15 +3976,17 @@ export function buildLayout() {
   paintNoteAlerts();
   applyCustomFont(); // the widgets drawn now decide whether the custom font is needed
   curPage = -1;
-  takeInNear(idx);
+  ensurePageMounted(idx);
   goPage(idx, true);
-  takeInLater();
   requestAnimationFrame(() => setActive(true));
   cardEditRebuilt();
 }
 
-export function activeSet() {
+export function activeSet(includeNeighbors = false) {
   const n = mainCount;
+  if (!includeNeighbors && !document.body.classList.contains('v-dragging')) {
+    return new Set([curPage]);
+  }
   // in a ring the first and last pages are neighbours too: the one that comes in under the finger is already up to date
   return ringOn() && curPage < n ? new Set([(curPage + n - 1) % n, curPage, (curPage + 1) % n]) : new Set([curPage - 1, curPage, curPage + 1]);
 }
@@ -3895,12 +4000,14 @@ export function runUpdate(m, kind, background = false) {
   try { m.inst.update?.(kind, background); } catch (e) { console.warn(m.ctx.w.type, e); }
 }
 
-/** Delivers fresh data to the widgets on the visible pages; the others catch up when they come into view. */
+/** Delivers fresh data to the widgets on the visible page; hidden pages stay idle until visited. */
 export function emit(kind, alarmsOnly = false) {
+  const hidden = document.hidden === true;
+  if (hidden && !alarmsOnly && kind !== 'tick') return;
   const act = activeSet();
   for (const m of mounted) {
     if (!m.def.needs.includes(kind)) continue;
-    if (alarmsOnly) { if (m.def.always && kind === 'tick') runUpdate(m, kind, true); continue; }
+    if (alarmsOnly || hidden) { if (m.def.always && kind === 'tick') runUpdate(m, kind, true); continue; }
     // alarms (timer, pomodoro) must go off on whatever page is showing, so those widgets get every tick
     if (act.has(m.pi) || pinned(m, kind)) runUpdate(m, kind);
     else if (m.def.always && kind === 'tick') runUpdate(m, kind, true);
@@ -3908,16 +4015,20 @@ export function emit(kind, alarmsOnly = false) {
   }
 }
 
-export function setActive(all = false) {
-  const act = activeSet();
-  for (const pi of act) takeIn(pi);
+export function setActive(all = false, includeNeighbors = false) {
+  const act = activeSet(includeNeighbors);
+  for (const pi of act) {
+    ensurePageMounted(pi);
+    takeIn(pi);
+  }
   for (const m of mounted) {
-    if ((m.dirty || all) && (act.has(m.pi) || pinned(m))) {
+    if ((m.dirty || all) && (act.has(m.pi) || pinned(m, kindForAll(m)))) {
       m.dirty = false;
       for (const k of m.def.needs) runUpdate(m, k);
     }
   }
 }
+function kindForAll() { return undefined; }
 
 // ---------------------------------------------------------------- the WorkBuddy light (C6)
 // One small dot in the AI sessions widget's own header that answers "does WorkBuddy need me?" without a number to
@@ -4207,10 +4318,12 @@ export function buildDots() {
   });
   // each dot is a finger-sized button that goes to its page; the dot itself stays the small <i> inside
   const dot = (p, i) => {
-    const b = h('button', 'dot', h('i'), p.icon ? h('span', 'dot-ic', rich(p.icon)) : null, h('span', 'dot-nm', p.title || `${i + 1}`));
+    const ic = p.icon ? h('span', 'dot-ic', rich(p.icon)) : h('span', 'dot-ic', h('span', 'dot-fallback', String(p.title || (i + 1)).trim().slice(0, 1).toUpperCase()));
+    const b = h('button', 'dot', h('i'), ic, h('span', 'dot-nm', p.title || `${i + 1}`));
     b.type = 'button';
     b.dataset.i = i;
     b.pbName = `${i + 1} · ${`${p.icon || ''} ${p.title || ''}`.trim()}`;
+    b.title = p.title || `${i + 1}`;
     b.setAttribute('aria-label', b.pbName);
     return b;
   };
@@ -4340,7 +4453,13 @@ export function leaveSubPage() {
 // turn pages into slots and back: curPage, the dots, /api/goto, rules and the idle return keep the page's own index.
 // With reduced motion, e-ink or fewer than three pages the ring stays off and the wrap stays the jump it is.
 let ringShift = 0;
-export const ringOn = () => cfg.display?.ringPages === true && mainCount >= 3 && scrollBehavior() === 'smooth';
+export const isVerticalPager = () => {
+  const dir = cfg.display?.pageSwipeDirection;
+  if (dir === 'vertical') return true;
+  if (dir === 'horizontal' && document.body.dataset.theme !== 'fluent') return false;
+  return document.body.dataset.theme === 'fluent';
+};
+export const ringOn = () => !isVerticalPager() && cfg.display?.ringPages === true && mainCount >= 3 && scrollBehavior() === 'smooth';
 export const slotOf = (i) => (ringShift && i < mainCount ? (i - ringShift + mainCount) % mainCount : i);
 const pageAt = (slot) => (ringShift && slot < mainCount ? (slot + ringShift) % mainCount : slot);
 /** How many page turns apart two pages are on screen. */
@@ -4399,6 +4518,80 @@ const pageAnimation = () => {
   const mode = cfg.display?.pageAnimation;
   return mode === 'fade' || mode === 'zoom' ? mode : 'slide';
 };
+// Vertical pager: each main page is moved with its OWN inline transform (px). Driving the drag through an inherited
+// custom property (--v-drag on #pager) made Blink restyle every element of all 7 pages on every frame; an inline
+// transform on the (at most 3) pages in view touches three elements and stays on the compositor.
+let vPageH = 0;
+let vNear = [];
+let vWarmTimer = 0;
+const vY = (rel, dragY) => `translate3d(0, ${rel * vPageH + dragY}px, 0)`;
+function applyVDrag(dragY) {
+  for (let i = 0; i < vNear.length; i++) vNear[i][0].style.transform = vY(vNear[i][1], dragY);
+}
+function layoutVerticalPages(dragY = 0, instant = false) {
+  if (!isVerticalPager()) return;
+  if (instant) document.body.classList.add('v-instant');
+  if (!vPageH || dragY === 0) vPageH = pager.clientHeight || window.innerHeight || 360;
+  const activeIdx = Math.max(0, Math.min(mainCount - 1, curPage < 0 ? 0 : curPage));
+  const kids = pager.children;
+  vNear = [];
+  for (let idx = 0; idx < kids.length; idx++) {
+    if (idx >= mainCount) continue;
+    const sec = kids[idx];
+    const rel = idx - activeIdx;
+    const near = subOpen < 0 && Math.abs(rel) <= 1;
+    sec.style.transform = vY(rel, dragY);
+    sec.classList.toggle('v-active', subOpen < 0 && idx === activeIdx);
+    sec.classList.toggle('v-near', near);
+    if (near) vNear.push([sec, rel]);
+  }
+  if (instant) {
+    void pager.offsetHeight;
+    requestAnimationFrame(() => document.body.classList.remove('v-instant'));
+  }
+}
+
+function applyVerticalPager() {
+  const vert = isVerticalPager();
+  document.body.classList.toggle('pager-vertical', vert);
+  if (vert) {
+    pager.scrollLeft = 0;
+    layoutVerticalPages(0, true);
+  } else {
+    document.body.classList.remove('v-dragging', 'v-instant');
+    vNear = [];
+    [...pager.children].forEach((sec) => {
+      sec.style.removeProperty('transform');
+      sec.classList.remove('v-active', 'v-near');
+    });
+  }
+}
+
+function landVerticalPage(p, instant = false) {
+  const prev = curPage;
+  if (prev >= 0 && prev !== p) leaveFullscreenPage(pager.children[prev], pager.children[p]);
+  closeDiscordMore();
+  if (prev >= 0 && prev !== p) mirrorOpen = null;
+  curPage = p;
+  layoutVerticalPages(0, instant);
+  clearTimeout(vWarmTimer);
+  const going = !!goingTo && Date.now() < goingTo.until;
+  if (!going || goingTo.page === p) goingTo = null;
+  if (!going && prev >= 0 && prev !== p) lastTouch = Date.now();
+  if (prev >= 0 && prev !== p) openedOnHome = false;
+  rotAt = Date.now();
+  if (prev >= 0 && prev !== p && pagePaused) setPagePaused(false, { feedback: false, resume: false });
+  updateDots();
+  if (prev !== p) flashTitle();
+  setActive();
+  syncArtTint();
+  if (sheet) closeSheet();
+  closeFolder();
+  if (pageOf('procs')) loadProcs();
+  watchMedia(true);
+  if (approvals.length) renderApproval();
+}
+
 export function goPage(i, instant = false, raw = false, auto = false) {
   const pausedAtStart = pagePaused;   // for an automatic move: a pause started during its fade drops it (softGo's guard)
   i = Math.max(0, Math.min(pages.length - 1, i));
@@ -4414,6 +4607,17 @@ export function goPage(i, instant = false, raw = false, auto = false) {
   goingTo = i !== curPage ? { page: i, until: Date.now() + 1500 } : null;
   if (i !== curPage) rotAt = Date.now(); // a rule, a webhook or /api/goto: rotation counts from the start of the move
   if (curPage >= 0 && i !== curPage && pagePaused) setPagePaused(false, { feedback: false, resume: false });
+  if (isVerticalPager()) {
+    cancelPageJump();
+    subOpen = sub ? i : -1;
+    pager.classList.toggle('sub-open', sub);
+    document.body.classList.toggle('on-sub-page', sub);
+    [...pager.children].forEach((sec, n) => sec.classList.toggle('sub-on', n === subOpen));
+    pager.scrollLeft = 0;
+    landVerticalPage(i, instant || scrollBehavior() === 'auto');
+    applyPageBar();
+    return;
+  }
   const jump = () => {
     // scroll-snap-stop: always would stop a programmatic jump at the next page, so snapping is paused for the jump.
     pager.style.scrollSnapType = 'none';
@@ -4564,17 +4768,9 @@ export function requestBack(rule) {
   soon();
 }
 
-/** Seconds of no touch after which this page goes home (0 = stay). */
-const idleLimit = () => pages[curPage]?.idleSec ?? dsp().idleReturnSec ?? 90;
-function idleDue() {
-  if (pagePaused) return false;
-  const idle = idleLimit();
-  if (!(idle > 0)) return false;
-  const maxHold = (dsp().holdMaxMin ?? 30) * 60_000;
-  const held = ruleHold && curPage === ruleHold.page && (!maxHold || Date.now() - ruleHold.at < maxHold);
-  return !held && Date.now() - Math.max(lastTouch, lastNav) > idle * 1000
-    && (curPage !== homeIndex() || !!sheet || !$('overview').hidden);
-}
+/** Idle auto-return to home page has been removed: stay on the page the user chose. */
+const idleLimit = () => 0;
+function idleDue() { return false; }
 
 function softGo(i) {
   if (i === curPage) return;
@@ -4816,6 +5012,7 @@ function closeDiscordMore() {
 }
 
 export function onScroll() {
+  if (isVerticalPager()) return;
   ringSettle();
   const p = subOpen >= 0 ? subOpen : Math.min(mainCount - 1, pageAt(Math.round(pager.scrollLeft / pageWidth())));
   if (p === curPage) return;
@@ -4840,6 +5037,7 @@ export function onScroll() {
   closeFolder();
   if (pageOf('procs')) loadProcs();
   watchMedia(true);
+  if (approvals.length) renderApproval();
 }
 pager.addEventListener('scroll', onScroll, { passive: true });
 
@@ -5044,12 +5242,21 @@ $('ovConn').addEventListener('click', (e) => { e.stopPropagation(); haptic(); cl
 let dotsHoldTimer = 0, dotsHoldStart = null, heldDots = false;
 // ---- the page bar: the dots shown as buttons with each page's icon and name (Settings › Display › Page navigation)
 /** dots (default), auto (a bar while the dots are being used), bar (always, with its own space) or hidden (none). */
-export const pageBarMode = () => (['auto', 'bar', 'hidden'].includes(cfg.display?.pageBar) ? cfg.display.pageBar : 'dots');
+export const pageBarMode = () => {
+  const raw = cfg.display?.pageBar;
+  if (['auto', 'bar', 'rail', 'hidden'].includes(raw)) return raw;
+  if (document.body.dataset.theme === 'fluent') return 'rail';
+  return 'dots';
+};
 /** The edge the dots and the Allow / Deny buttons are stacked on: left, right, or '' (bottom or top). */
 const controlsSide = () => (['left', 'right'].includes(cfg.display?.controlsSide) ? cfg.display.controlsSide : '');
 renderMinimizeEntries(); // the first render reads controlsSide, so it comes after that declaration
 /** Left or right when chosen; otherwise the bar goes where the controls are, so it stays within reach. */
-const pageBarSide = () => (['left', 'right'].includes(cfg.display?.pageBarSide) ? cfg.display.pageBarSide : controlsSide() || 'bottom');
+const pageBarSide = () => {
+  if (['left', 'right'].includes(cfg.display?.pageBarSide)) return cfg.display.pageBarSide;
+  if (pageBarMode() === 'rail') return 'right';
+  return controlsSide() || 'bottom';
+};
 let pageBarKey = '', pageBarTimer = 0, pageBarOpen = false;
 /** In "auto" mode, opens the bar and closes it again 5 s after the last touch on it. */
 function showPageBar() {
@@ -5065,7 +5272,8 @@ function showPageBar() {
 }
 export function applyPageBar() {
   const mode = pageBarMode(), side = pageBarSide(), edge = controlsSide();
-  const docked = mode === 'bar' && mainCount > 1;
+  const isRail = mode === 'rail';
+  const docked = (mode === 'bar' || isRail) && mainCount > 1;
   const shown = docked || (mode === 'auto' && pageBarOpen && curPage < mainCount); // on a sub page only Back shows, in the dots' own place
   const key = `${mode}|${side}|${docked}|${shown}|${edge}`;
   if (key === pageBarKey) return;
@@ -5074,6 +5282,7 @@ export function applyPageBar() {
   pageBarKey = key;
   const b = document.body.classList;
   b.toggle('pagebar-docked', docked);
+  b.toggle('pagebar-rail', isRail && docked);
   b.toggle('dots-hidden', mode === 'hidden'); // swipes, the volume keys and a long press on an empty spot still work (#475)
   b.toggle('pagebar-left', side === 'left');
   b.toggle('pagebar-right', side === 'right');
@@ -5197,6 +5406,7 @@ $('dots').addEventListener('click', (e) => {
   const dot = e.target.closest('.dot');
   const i = dot ? +dot.dataset.i : -1;
   if (i >= 0 && i !== curPage && i < mainCount) { haptic(); goPage(i, slotGap(i, curPage) > 1); return; }
+  if (pageBarMode() === 'rail') return;
   openOverview();
 });
 
@@ -5262,6 +5472,7 @@ function applyPageSwipe() { document.body.classList.toggle('no-page-swipe', !swi
 // native scroll, so a tap that slips stays on its page. Mostly up-and-down moves are let go at once, so lists scroll.
 let swipeHold = null; // { x, y, at, target, free, moved }
 pager.addEventListener('touchstart', (e) => {
+  if (isVerticalPager()) { swipeHold = null; return; }
   // only where a sideways slide would turn the page: sliders, dials and text fields keep their own moves
   swipeHold = swipeHoldPx() > 0 && e.touches.length === 1 && !swipeOwnedByTarget(e.target)
     ? { x: e.touches[0].clientX, y: e.touches[0].clientY, at: Date.now(), target: e.target, free: false, moved: false } : null;
@@ -5323,6 +5534,7 @@ window.addEventListener('click', (e) => {
 
 pager.addEventListener('touchstart', (e) => {
   swipeTracking = false;
+  if (isVerticalPager()) return;
   if (e.touches.length !== 1 || mainCount < 2 || curPage >= mainCount) return;
   // Dragging a slider, the volume bar, a list or the station carousel must never flip (or wrap) the page.
   // The position bar and the volume's cover let a quick swipe through (#881); a held drag on them is caught below.
@@ -5413,6 +5625,122 @@ pager.addEventListener('touchcancel', (e) => {
   const t = e.changedTouches?.length === 1 ? e.changedTouches[0] : null;
   if (t && Number.isFinite(t.clientX) && Number.isFinite(t.clientY)) finishSwipe(t.clientX, t.clientY);
   else finishSwipe(swipeLastX, swipeLastY);
+}, { passive: true });
+
+// Vertical page swipe (translateY) for Fluent UI / vertical mode. Preserves inner scrollable widgets
+// and disables horizontal pager conflicts.
+function findVerticalScrollable(el) {
+  for (let n = el; n && n !== pager; n = n.parentElement) {
+    if (n.classList && n.classList.contains('page')) break;
+    const cs = getComputedStyle(n);
+    if ((cs.overflowY === 'auto' || cs.overflowY === 'scroll') && n.scrollHeight > n.clientHeight + 2) return n;
+  }
+  return null;
+}
+function verticalSwipeBlocked(el) {
+  return !!(el && el.closest && el.closest('input, textarea, select, [contenteditable], .bar, .vb, .fh-seek, .fh-taskbar, .radio-carousel-track, .ac-dial'));
+}
+let vSwipe = null;
+let vDragRaf = 0;
+let vDragPending = 0;
+function scheduleVDrag(y) {
+  vDragPending = y;
+  if (vDragRaf) return;
+  vDragRaf = requestAnimationFrame(() => {
+    vDragRaf = 0;
+    if (vSwipe && vSwipe.axis === 'y') applyVDrag(vDragPending);
+  });
+}
+function startVSwipe(x, y, target) {
+  if (!isVerticalPager() || !swipeCanTurn() || mainCount < 2 || curPage >= mainCount || subOpen >= 0) return;
+  if (volDragging || verticalSwipeBlocked(target)) return;
+  vSwipe = { startX: x, startY: y, lastY: y, startAt: Date.now(), axis: '', scroller: findVerticalScrollable(target) };
+}
+function moveVSwipe(x, y, cancelable, prevent) {
+  if (!vSwipe) return;
+  if (heldDrag()) {
+    if (vDragRaf) { cancelAnimationFrame(vDragRaf); vDragRaf = 0; }
+    if (vSwipe.axis === 'y') { document.body.classList.remove('v-dragging'); layoutVerticalPages(0, false); }
+    vSwipe = null;
+    return;
+  }
+  const dx = x - vSwipe.startX;
+  const dy = y - vSwipe.startY;
+  vSwipe.lastY = y;
+  if (!vSwipe.axis) {
+    if (Math.abs(dx) < 9 && Math.abs(dy) < 9) return;
+    if (Math.abs(dx) >= Math.abs(dy)) { vSwipe.axis = 'x'; return; }
+    const sc = vSwipe.scroller;
+    if (sc) {
+      if (dy > 0 && sc.scrollTop > 1) { vSwipe.axis = 'scroll'; return; }
+      if (dy < 0 && sc.scrollTop + sc.clientHeight < sc.scrollHeight - 1) { vSwipe.axis = 'scroll'; return; }
+    }
+    vSwipe.axis = 'y';
+    cancelPageJump();
+    clearTimeout(vWarmTimer);
+    document.body.classList.add('v-dragging');
+    const target = curPage + (dy < 0 ? 1 : -1);
+    if (target >= 0 && target < mainCount) ensurePageMounted(target);
+  }
+  if (vSwipe.axis !== 'y') return;
+  if (cancelable && prevent) prevent();
+  const atEdge = (curPage <= 0 && dy > 0) || (curPage >= mainCount - 1 && dy < 0);
+  const damped = atEdge ? Math.round(dy * 0.28) : Math.round(dy);
+  scheduleVDrag(damped);
+}
+function endVSwipe(y) {
+  const s = vSwipe;
+  vSwipe = null;
+  if (vDragRaf) { cancelAnimationFrame(vDragRaf); vDragRaf = 0; }
+  if (!s || s.axis !== 'y') return;
+  document.body.classList.remove('v-dragging');
+  const dy = (Number.isFinite(y) ? y : s.lastY) - s.startY;
+  const dt = Math.max(1, Date.now() - s.startAt);
+  const h = pager.clientHeight || window.innerHeight || 360;
+  const threshold = Math.max(44, h * 0.14);
+  const velocity = Math.abs(dy) / dt;
+  const commit = Math.abs(dy) >= threshold || (velocity > 0.35 && Math.abs(dy) >= 22);
+  if (commit && dy < 0 && curPage < mainCount - 1) {
+    haptic();
+    lastTouch = Date.now();
+    goPage(curPage + 1, false, true);
+  } else if (commit && dy > 0 && curPage > 0) {
+    haptic();
+    lastTouch = Date.now();
+    goPage(curPage - 1, false, true);
+  } else {
+    layoutVerticalPages(0, false);
+  }
+}
+pager.addEventListener('touchstart', (e) => {
+  if (e.touches.length !== 1) { vSwipe = null; return; }
+  startVSwipe(e.touches[0].clientX, e.touches[0].clientY, e.target);
+}, { passive: true });
+pager.addEventListener('touchmove', (e) => {
+  if (!vSwipe || e.touches.length !== 1) return;
+  moveVSwipe(e.touches[0].clientX, e.touches[0].clientY, e.cancelable, () => e.preventDefault());
+}, { passive: false });
+pager.addEventListener('touchend', (e) => {
+  const end = e.changedTouches && e.changedTouches[0];
+  endVSwipe(end ? end.clientY : NaN);
+}, { passive: true });
+pager.addEventListener('touchcancel', (e) => {
+  const end = e.changedTouches && e.changedTouches[0];
+  endVSwipe(end ? end.clientY : NaN);
+}, { passive: true });
+let vWheelAt = 0;
+pager.addEventListener('wheel', (e) => {
+  if (!isVerticalPager() || !swipeCanTurn() || mainCount < 2 || curPage >= mainCount || subOpen >= 0) return;
+  if (Math.abs(e.deltaY) < 18 || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+  const sc = findVerticalScrollable(e.target);
+  if (sc) {
+    if (e.deltaY < 0 && sc.scrollTop > 1) return;
+    if (e.deltaY > 0 && sc.scrollTop + sc.clientHeight < sc.scrollHeight - 1) return;
+  }
+  const now = Date.now();
+  if (now - vWheelAt < 420) return;
+  if (e.deltaY > 0 && curPage < mainCount - 1) { vWheelAt = now; lastTouch = now; goPage(curPage + 1, false, true); }
+  else if (e.deltaY < 0 && curPage > 0) { vWheelAt = now; lastTouch = now; goPage(curPage - 1, false, true); }
 }, { passive: true });
 
 const WAKE_MS = 30_000;
@@ -5526,6 +5854,7 @@ const wheelOverScrollable = (el) => {
   return false;
 };
 document.addEventListener('wheel', (e) => {
+  if (isVerticalPager() && e.target?.closest?.('#pager')) return; // pager's vertical wheel listener already turns one page
   if (e.altKey || e.ctrlKey || e.metaKey || (e.deltaY === 0 && e.deltaX === 0)) return;
   const d = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
   if (Math.abs(d) < 4) return;   // a tiny delta (a stray notch, a diagonal brush) never turns the page
@@ -5543,6 +5872,7 @@ document.addEventListener('wheel', (e) => {
   wheelTurned = true;
 }, { passive: true });
 window.onAndroidBack = () => {
+  if (isTouchpadModeActive()) { closeTouchpadMode(); return; }
   if (!$('approval').hidden) return; // answer it (or let it time out); Back must not dismiss a permission prompt
   if (closeDiscordMore()) return;
   if (closeTopFinishCard()) return; // the finished card first, unless the night screen or the note editor is over it
@@ -5868,6 +6198,7 @@ export function applyBrightness(force = false) {
   let v = -1; // the phone's own setting
   if (torchOn === 'screen') v = 1;
   else if (nightOn) v = cfg.night?.brightness ?? 0.02;
+  else if (dimmed) v = 0.015;
   else if (cfg.display?.autoBrightness && lux != null) v = luxToBrightness(lux);
   if (!force && lastBrightness != null && v >= 0 && lastBrightness >= 0 && Math.abs(v - lastBrightness) < 0.04) return;
   lastBrightness = v;
@@ -5957,6 +6288,7 @@ export function undim() {
   if (!dimmed) return;
   dimmed = false;
   document.body.classList.remove('dimmed');
+  applyBrightness(true);
   refreshBatteryReminder?.();
 }
 
@@ -6023,6 +6355,7 @@ export function applyBurnIn() {
   if (dim !== dimmed) {
     dimmed = dim;
     document.body.classList.toggle('dimmed', dim);
+    applyBrightness(true);
     refreshBatteryReminder?.();
   }
 }
@@ -6044,12 +6377,6 @@ export function tick() {
   if (darkSince && !touching && nowMs - Math.max(darkSince, lastUserTouch) > 30_000) darkRoom = true;
   reconcileUnreachableNight(now);
   renderTorch();
-  if (!PREVIEW && idleDue() && !navQueue.some((r) => r.kind === 'home')) {
-    if (curPage === homeIndex()) { closeSheet(); closeOverview(); lastNav = Date.now(); } // only a sheet to close
-    // rotation keeps its own page; lastNav stays, so the burn-in dim still measures from the last real change
-    else if (rotationArmed()) { closeSheet(); closeOverview(); }
-    else { navQueue.push({ kind: 'home', at: Date.now(), priority: -1 }); pump(); }
-  }
   applyBurnIn();
   fireworks(now);
   document.body.classList.toggle('controls-top', cfg.display?.controlsTop === true && !controlsSide());
@@ -6236,7 +6563,7 @@ if (lightQuery?.addEventListener) lightQuery.addEventListener('change', systemTh
 function applyTheme() {
   const chosen = cfg.display?.theme;
   const theme = chosen === 'system' ? (systemIsLight() ? 'white' : 'default') : chosen;
-  const name = ['amoled', 'midnight', 'warm', 'graphite', 'white', 'instrument', 'terminal', 'neumorphism', 'depth', 'umber', 'slate', 'paper'].includes(theme) ? theme : 'default';
+  const name = ['amoled', 'midnight', 'warm', 'graphite', 'white', 'instrument', 'terminal', 'neumorphism', 'depth', 'umber', 'slate', 'paper', 'fluent'].includes(theme) ? theme : 'default';
   // Paper is the White theme's light rules with its own colours (style.css, body[data-palette="paper"])
   const paper = name === 'paper';
   for (const el of [document.body, document.documentElement]) {
@@ -6266,6 +6593,248 @@ window.addEventListener('pb-locale-merged', () => {
   renderApproval();
 });
 
+export const BUNDLED_DEPTH = {
+  baseRev: '2f944bc6aac13c07',
+  fgRev: 'a40a4f5045cb6f88',
+  baseUrl: 'wallpapers/depth-base.jpg',
+  fgUrl: 'wallpapers/depth-fg.png',
+  backdropUrl: 'wallpapers/fluent-backdrop.jpg',
+  micaUrl: 'wallpapers/fluent-mica-shell.jpg',
+};
+
+let fluentBackdropRev = null;
+let fluentBackdropBlobUrl = null;
+let fluentMicaBlobUrl = null;
+const DEPTH_LAYER_CACHE = new Map();
+
+/**
+ * Downscale oversized depth-wallpaper images (e.g. 1920x1080) ONCE onto a canvas capped
+ * to the physical display resolution so mobile GPUs don't upload & sample two 8MB textures
+ * every frame, while preserving exact aspect ratio so base and fg stay pixel-aligned.
+ */
+function downscaleDepthBlob(blob, isFg) {
+  return new Promise((resolve) => {
+    const rawUrl = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const maxW = Math.min(1280, Math.max(800, Math.round(Math.max(window.innerWidth, window.innerHeight) * dpr * 0.68)));
+        if (img.naturalWidth <= maxW || img.naturalWidth < 64) {
+          resolve(rawUrl);
+          return;
+        }
+        const scale = maxW / img.naturalWidth;
+        const w = Math.round(img.naturalWidth * scale);
+        const h = Math.round(img.naturalHeight * scale);
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d');
+        if (!ctx) { resolve(rawUrl); return; }
+        ctx.drawImage(img, 0, 0, w, h);
+        const mime = isFg ? 'image/png' : 'image/jpeg';
+        const quality = isFg ? undefined : 0.90;
+        if (c.toBlob) {
+          c.toBlob((out) => {
+            if (out) {
+              URL.revokeObjectURL(rawUrl);
+              resolve(URL.createObjectURL(out));
+            } else {
+              resolve(rawUrl);
+            }
+          }, mime, quality);
+        } else {
+          resolve(rawUrl);
+        }
+      } catch (_) {
+        resolve(rawUrl);
+      }
+    };
+    img.onerror = () => resolve(rawUrl);
+    img.src = rawUrl;
+  });
+}
+
+/**
+ * Fetch a depth-wallpaper layer with PANEL_HEADERS so Android's WebView proxy
+ * (MainActivity.fromPanel) accepts it just like /procs/icon, and share one blob URL
+ * between #fluentBackdrop and fluent-home.
+ */
+export function fetchDepthLayerUrl(layer, rev) {
+  if (layer === 'base' && (!rev || rev === BUNDLED_DEPTH.baseRev)) return Promise.resolve(BUNDLED_DEPTH.baseUrl);
+  if (layer === 'fg' && (!rev || rev === BUNDLED_DEPTH.fgRev)) return Promise.resolve(BUNDLED_DEPTH.fgUrl);
+  if (!rev) return Promise.resolve(null);
+  const key = `${layer}:${rev}`;
+  const existing = DEPTH_LAYER_CACHE.get(key);
+  if (existing) return existing;
+  for (const [k, p] of DEPTH_LAYER_CACHE.entries()) {
+    if (k.startsWith(layer + ':') && k !== key) {
+      DEPTH_LAYER_CACHE.delete(k);
+      p.then((u) => { if (u && u.startsWith('blob:')) URL.revokeObjectURL(u); }).catch(() => {});
+    }
+  }
+  const url = `${API}/wallpaper/depth?layer=${encodeURIComponent(layer)}&v=${encodeURIComponent(String(rev))}`;
+  const req = fetch(url, { headers: PANEL_HEADERS })
+    .then((r) => (r.ok ? r.blob() : null))
+    .then((blob) => (blob ? downscaleDepthBlob(blob, layer === 'fg') : null))
+    .catch(() => null)
+    .then((blobUrl) => {
+      if (!blobUrl && DEPTH_LAYER_CACHE.get(key) === req) DEPTH_LAYER_CACHE.delete(key);
+      return blobUrl;
+    });
+  DEPTH_LAYER_CACHE.set(key, req);
+  return req;
+}
+
+/**
+ * Render a pre-blurred, daylight-washed tiny bitmap ONCE on an offscreen canvas so
+ * #fluentBackdrop costs 0ms GPU blur per frame instead of running live filter:blur(26px)
+ * over a 1920x1080 wallpaper on every frame.
+ */
+function buildPreBlurredBackdrop(srcUrl) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const w = 192, h = 108;
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d');
+        if (!ctx) { resolve(srcUrl); return; }
+        // Draw slightly overscaled so blur edges never darken/fade inward
+        ctx.filter = 'blur(8px) saturate(122%) brightness(1.06)';
+        ctx.drawImage(img, -12, -8, w + 24, h + 16);
+        ctx.filter = 'none';
+        const grad = ctx.createLinearGradient(0, 0, w, h);
+        grad.addColorStop(0, 'rgba(244, 249, 252, 0.44)');
+        grad.addColorStop(1, 'rgba(236, 242, 246, 0.56)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+        if (c.toBlob) {
+          c.toBlob((b) => resolve(b ? URL.createObjectURL(b) : srcUrl), 'image/jpeg', 0.86);
+        } else {
+          resolve(c.toDataURL('image/jpeg', 0.86));
+        }
+      } catch (_) {
+        resolve(srcUrl);
+      }
+    };
+    img.onerror = () => resolve(srcUrl);
+    img.src = srcUrl;
+  });
+}
+
+/**
+ * Render an authentic Windows 11 Dark Mica backdrop ONCE on a tiny offscreen canvas so the
+ * outer wrap-around bezel and right rail pick up subtle diffused wallpaper tones at 0ms GPU cost/frame.
+ */
+function buildDarkMicaShell(srcUrl) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const w = 160, h = 90;
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d');
+        if (!ctx) { resolve(null); return; }
+        ctx.filter = 'blur(18px) saturate(145%) brightness(0.95)';
+        ctx.drawImage(img, -20, -14, w + 40, h + 28);
+        ctx.filter = 'none';
+        const grad = ctx.createLinearGradient(0, 0, 0, h);
+        grad.addColorStop(0, 'rgba(20, 23, 19, 0.81)');
+        grad.addColorStop(0.55, 'rgba(22, 24, 19, 0.82)');
+        grad.addColorStop(1, 'rgba(15, 19, 15, 0.86)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+        if (c.toBlob) {
+          c.toBlob((b) => resolve(b ? URL.createObjectURL(b) : null), 'image/jpeg', 0.90);
+        } else {
+          resolve(c.toDataURL('image/jpeg', 0.90));
+        }
+      } catch (_) {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = srcUrl;
+  });
+}
+
+function applyFluentBackdrop(theme) {
+  const show = theme === 'fluent' && cfg.wallpaperRev == null;
+  let el = document.getElementById('fluentBackdrop');
+  let micaEl = document.getElementById('fluentShellMica');
+  if (!show) {
+    if (el) el.remove();
+    if (micaEl) micaEl.remove();
+    if (fluentBackdropBlobUrl && fluentBackdropBlobUrl.startsWith('blob:')) URL.revokeObjectURL(fluentBackdropBlobUrl);
+    if (fluentMicaBlobUrl && fluentMicaBlobUrl.startsWith('blob:')) URL.revokeObjectURL(fluentMicaBlobUrl);
+    fluentBackdropBlobUrl = null;
+    fluentMicaBlobUrl = null;
+    fluentBackdropRev = null;
+    return;
+  }
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'fluentBackdrop';
+    el.setAttribute('aria-hidden', 'true');
+    el.classList.add('on');
+    document.body.prepend(el);
+  }
+  if (!micaEl) {
+    micaEl = document.createElement('div');
+    micaEl.id = 'fluentShellMica';
+    micaEl.setAttribute('aria-hidden', 'true');
+    micaEl.classList.add('on');
+    document.body.prepend(micaEl);
+  }
+  const rev = cfg.depthWallpaper && cfg.depthWallpaper.baseRev ? String(cfg.depthWallpaper.baseRev) : BUNDLED_DEPTH.baseRev;
+  if (rev === BUNDLED_DEPTH.baseRev) {
+    if (fluentBackdropRev !== rev) {
+      fluentBackdropRev = rev;
+      if (fluentBackdropBlobUrl && fluentBackdropBlobUrl.startsWith('blob:')) URL.revokeObjectURL(fluentBackdropBlobUrl);
+      if (fluentMicaBlobUrl && fluentMicaBlobUrl.startsWith('blob:')) URL.revokeObjectURL(fluentMicaBlobUrl);
+      fluentBackdropBlobUrl = null;
+      fluentMicaBlobUrl = null;
+      el.style.backgroundImage = `url("${BUNDLED_DEPTH.backdropUrl}")`;
+      el.classList.add('on');
+      micaEl.style.backgroundImage = `url("${BUNDLED_DEPTH.micaUrl}")`;
+      micaEl.classList.add('on');
+    }
+    return;
+  }
+  if (rev !== fluentBackdropRev) {
+    fluentBackdropRev = rev;
+    fetchDepthLayerUrl('base', rev).then((rawUrl) => {
+      if (!rawUrl || fluentBackdropRev !== rev || !el.isConnected) return;
+      buildPreBlurredBackdrop(rawUrl).then((blurredUrl) => {
+        if (!blurredUrl || fluentBackdropRev !== rev || !el.isConnected) {
+          if (blurredUrl && blurredUrl !== rawUrl && blurredUrl.startsWith('blob:')) URL.revokeObjectURL(blurredUrl);
+          return;
+        }
+        if (fluentBackdropBlobUrl && fluentBackdropBlobUrl.startsWith('blob:')) URL.revokeObjectURL(fluentBackdropBlobUrl);
+        fluentBackdropBlobUrl = blurredUrl !== rawUrl ? blurredUrl : null;
+        el.style.backgroundImage = `url("${blurredUrl}")`;
+        el.classList.add('on');
+      });
+      buildDarkMicaShell(rawUrl).then((micaUrl) => {
+        if (!micaUrl || fluentBackdropRev !== rev || !micaEl.isConnected) {
+          if (micaUrl && micaUrl.startsWith('blob:')) URL.revokeObjectURL(micaUrl);
+          return;
+        }
+        if (fluentMicaBlobUrl && fluentMicaBlobUrl.startsWith('blob:')) URL.revokeObjectURL(fluentMicaBlobUrl);
+        fluentMicaBlobUrl = micaUrl.startsWith('blob:') ? micaUrl : null;
+        micaEl.style.backgroundImage = `url("${micaUrl}")`;
+        micaEl.classList.add('on');
+      });
+    });
+  }
+}
+
 export function applyDisplay() {
   const d = cfg.display || {};
   // the user's corrections of the interface text (Settings › System › Translations); i18n.js checks each one again
@@ -6279,20 +6848,27 @@ export function applyDisplay() {
   applyNightText();
   // the default teal accent was picked for the default look; the instrument theme keeps its signal orange unless the
   // user chose a colour of their own (#1260)
-  // and the terminal theme its phosphor green
+  // and the terminal theme its phosphor green; fluent uses a Ghibli daylight leaf-green accent by default
   const stock = !d.accent || d.accent.toLowerCase() === '#2dd4bf';
   const quietAccent = { umber: '214, 160, 110', slate: '122, 162, 196', paper: '15, 118, 110' }[theme];
-  const accent = (theme === 'instrument' || theme === 'terminal' || quietAccent) && stock ? null : hexToRgb(d.accent);
+  const accent = (theme === 'instrument' || theme === 'terminal' || theme === 'fluent' || quietAccent) && stock ? null : hexToRgb(d.accent);
   const before = DEFAULT_AMBIENT;
   const beforeTint = artTint;
-  DEFAULT_AMBIENT = accent || (theme === 'instrument' ? '255, 106, 43' : theme === 'terminal' ? '51, 255, 102' : quietAccent || '45, 212, 191');
+  DEFAULT_AMBIENT = accent || (theme === 'instrument' ? '255, 106, 43' : theme === 'terminal' ? '51, 255, 102' : theme === 'fluent' ? '34, 165, 104' : quietAccent || '45, 212, 191');
   document.documentElement.style.setProperty('--accent', `rgb(${DEFAULT_AMBIENT})`);
+  const hexOk = (v) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
+  const sysAcc = cfg.systemAccent;
+  const winLight = sysAcc && hexOk(sysAcc.light) ? sysAcc.light : (sysAcc && hexOk(sysAcc.base) ? sysAcc.base : '#9abeb8');
+  const winBase = sysAcc && hexOk(sysAcc.base) ? sysAcc.base : '#567c73';
+  document.documentElement.style.setProperty('--win-accent', winLight);
+  document.documentElement.style.setProperty('--win-accent-base', winBase);
   displayTint = tintLevel(d.artTint);
   tintBoundsOf = null; // the theme may have changed its text colours: read them again
   artTint = shownTint() !== 'off';
   if (before !== DEFAULT_AMBIENT || beforeTint !== artTint || !artTint) setAmbient(artTint ? currentArtColor : null);
   setAlbumArt(currentArtImg); // the level or the theme (its text colour) may have changed
   applyWallpaper(d.wallpaper);
+  applyFluentBackdrop(theme);
   applyCustomFont();
   const fill = d.widgetFill ?? 100;
   document.body.style.setProperty('--global-tile-fill', String(Math.max(0, Math.min(100, fill)) / 100));
@@ -6303,6 +6879,8 @@ export function applyDisplay() {
   fitApproval();
   applyToastLook(d);
   applyPageSwipe();
+  applyVerticalPager();
+  applyPageBar();
   if (langChanged) {
     // Clear layoutKey so widgets that render their text once rebuild with the new translation overrides (#2578).
     if (textChanged) layoutKey = '';
@@ -6739,6 +7317,7 @@ document.addEventListener('visibilitychange', () => {
 });
 // what the paused panel skipped is fetched at once, not at the next interval
 function wokeUp() {
+  undim();
   if (bridge?.weatherLocation) loadWeather();
   refreshPhonePlayersOnWake();
   renderMinimizeEntries(); // the default home app or the pinning may have changed while the panel was away
@@ -6861,10 +7440,14 @@ setInterval(() => { if (idle()) return; if (online && pageOf('procs')) loadProcs
 setInterval(() => { if (online && !idle()) loadConfig(); }, 60_000);
 setInterval(watchMedia, 5000);
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && lastHour12 !== null && hour12() !== lastHour12) {
-    buildLayout();
-    renderRulesBtn();
-    showNightClock(wallNow());
+  if (!document.hidden) {
+    if (lastHour12 !== null && hour12() !== lastHour12) {
+      buildLayout();
+      renderRulesBtn();
+      showNightClock(wallNow());
+    } else {
+      setActive();
+    }
   }
 });
 // the phone's song at once: with the computer off no state frame comes to ask for it, and the push from onResume runs before this

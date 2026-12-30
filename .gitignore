@@ -54,9 +54,17 @@ tools/ui-tests/test-results/
 
 *.log
 *.txt
+!agent/PhoneBox.Agent/NativeMethods.txt
+!agent/PhoneBox.VirtualCam/NativeMethods.txt
 # Python bytecode
 __pycache__/
 *.pyc
 acp-sessions/
 !/.wrongstack/
 !/.wrongstack/project.json
+
+# Local Android tooling & test outputs
+tools/jdk-17/
+tools/apk-repack/
+test-results/
+coverage/

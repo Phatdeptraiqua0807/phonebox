@@ -33,7 +33,10 @@ public sealed partial class SessionMonitor
         string? LastTool,
         long ReadOffset,
         bool TokensComplete,
-        bool HasPriorChunks);
+        bool HasPriorChunks,
+        bool AwaitingQuestion = false,
+        int TurnToolCount = 0,
+        string? Activity = null);
 
     private string? _agyDiscoveryHome;
     private long _nextAgyDiscovery;
@@ -83,16 +86,15 @@ public sealed partial class SessionMonitor
             _agyDiscoveryHome = home;
         }
 
-        var appRoot = Path.Combine(home, ".gemini", "antigravity");
-        var cliRoot = Path.Combine(home, ".gemini", "antigravity-cli");
-        if (!Directory.Exists(appRoot) && !Directory.Exists(cliRoot)) yield break;
+        var roots = AntigravityTranscript.EnumerateRoots(home).Where(r => Directory.Exists(r.RootPath)).ToArray();
+        if (roots.Length == 0) yield break;
 
         var cutoff = DateTime.UtcNow.AddHours(-3);
         if (Environment.TickCount64 >= _nextAgyDiscovery)
         {
             var found = new List<(DateTime LastWriteUtc, AgyCandidate Candidate)>();
-            CollectAntigravityCandidates(appRoot, isCli: false, cutoff, found);
-            CollectAntigravityCandidates(cliRoot, isCli: true, cutoff, found);
+            foreach (var (rootPath, isCli) in roots)
+                CollectAntigravityCandidates(rootPath, isCli, cutoff, found);
             _agyCandidates = found
                 .OrderByDescending(x => x.LastWriteUtc)
                 .Select(x => x.Candidate)
@@ -100,7 +102,7 @@ public sealed partial class SessionMonitor
             _nextAgyDiscovery = Environment.TickCount64 + AgyDiscoveryIntervalMs;
         }
 
-        Dictionary<string, string>? cliProjects = null;
+        Dictionary<string, Dictionary<string, string>>? cliProjectsByRoot = null;
         var activePaths = new HashSet<string>(StringComparer.Ordinal);
         var activeAnnotations = new HashSet<string>(StringComparer.Ordinal);
         var seenIds = new HashSet<string>(StringComparer.Ordinal);
@@ -130,8 +132,13 @@ public sealed partial class SessionMonitor
                 var project = "Antigravity";
                 if (cand.IsCli)
                 {
-                    cliProjects ??= ReadAntigravityCliProjects(cliRoot);
-                    if (cliProjects.TryGetValue(cand.ConvId, out var mapped) && mapped.Length > 0)
+                    cliProjectsByRoot ??= new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+                    if (!cliProjectsByRoot.TryGetValue(cand.RootPath, out var map))
+                    {
+                        map = ReadAntigravityCliProjects(cand.RootPath);
+                        cliProjectsByRoot[cand.RootPath] = map;
+                    }
+                    if (map.TryGetValue(cand.ConvId, out var mapped) && mapped.Length > 0)
                         project = mapped;
                 }
 
@@ -140,7 +147,10 @@ public sealed partial class SessionMonitor
                 var fileWriteMs = new DateTimeOffset(f.LastWriteTimeUtc).ToUnixTimeMilliseconds();
                 var since = Math.Max(startedAt, details.LastActivityAt ?? fileWriteMs);
                 var age = DateTime.UtcNow - f.LastWriteTimeUtc;
-                var status = details.InFlight && age < TimeSpan.FromMinutes(3) ? "busy" : "idle";
+                var status = details.InFlight && age < TimeSpan.FromMinutes(3)
+                    ? (details.AwaitingQuestion ? "waiting" : "busy")
+                    : "idle";
+                var waitingFor = status == "waiting" ? "Question" : null;
                 var shortId = cand.ConvId.Length >= 4 ? cand.ConvId[..4] : cand.ConvId;
 
                 var hasTokens = details.TokensComplete &&
@@ -156,7 +166,7 @@ public sealed partial class SessionMonitor
                     Name: $"{project.ToLowerInvariant()}-{shortId}",
                     Project: project,
                     Status: status,
-                    WaitingFor: null,
+                    WaitingFor: waitingFor,
                     Since: since,
                     StartedAt: startedAt,
                     Model: details.Model,
@@ -167,7 +177,9 @@ public sealed partial class SessionMonitor
                     TurnStartedAt: status == "busy" ? details.TurnStartedAt : null,
                     Outcome: status == "busy" ? null : details.Outcome,
                     LastTool: details.LastTool,
-                    Title: title);
+                    Title: title,
+                    Activity: status == "busy" ? details.Activity : null,
+                    ToolCount: status == "busy" ? details.TurnToolCount : null);
 
                 if (seenIds.Add(cand.ConvId))
                     emitted.Add(session);
@@ -633,6 +645,9 @@ public sealed partial class SessionMonitor
         var inFlight = previous?.InFlight ?? false;
         var outcome = previous?.Outcome;
         var lastTool = previous?.LastTool;
+        var awaitingQuestion = previous?.AwaitingQuestion ?? false;
+        var turnToolCount = previous?.TurnToolCount ?? 0;
+        var activity = previous?.Activity;
         var tokensComplete = !hasPriorChunks && !jumped && (previous is null ? start == 0 : previous.TokensComplete);
         if (!tokensComplete)
         {
@@ -644,7 +659,7 @@ public sealed partial class SessionMonitor
         if (read == 0)
         {
             return new AgyDetails(model, inputTokens, outputTokens, cachedInputTokens,
-                lastActivityAt, turnStartedAt, inFlight, outcome, lastTool, start, tokensComplete, hasPriorChunks);
+                lastActivityAt, turnStartedAt, inFlight, outcome, lastTool, start, tokensComplete, hasPriorChunks, awaitingQuestion, turnToolCount, activity);
         }
 
         var lastNl = Array.LastIndexOf(buf, (byte)'\n', read - 1);
@@ -652,7 +667,7 @@ public sealed partial class SessionMonitor
         {
             // Either an oversized single line or a line still being flushed: keep the offset and treat as in flight.
             return new AgyDetails(model, inputTokens, outputTokens, cachedInputTokens,
-                lastActivityAt, turnStartedAt, InFlight: true, Outcome: null, lastTool, start, tokensComplete, hasPriorChunks);
+                lastActivityAt, turnStartedAt, InFlight: true, Outcome: null, lastTool, start, tokensComplete, hasPriorChunks, awaitingQuestion, turnToolCount, activity ?? "thinking");
         }
 
         var parseFrom = 0;
@@ -689,6 +704,10 @@ public sealed partial class SessionMonitor
                         {
                             inFlight = true;
                             outcome = null;
+                            awaitingQuestion = false;
+                            turnToolCount = 0;
+                            lastTool = null;
+                            activity = "thinking";
                             turnStartedAt = ts ?? turnStartedAt;
                             lastActivityAt = ts ?? lastActivityAt;
                         }
@@ -696,13 +715,20 @@ public sealed partial class SessionMonitor
                         {
                             model = SanitizeAntigravityLabel(Str(rec, "model"), AgyMaxMetaChars) ?? model;
                             var hasToolCalls = false;
+                            var hasAskQuestion = false;
                             if (rec.TryGetProperty("tool_calls", out var tcs) && tcs.ValueKind == JsonValueKind.Array && tcs.GetArrayLength() > 0)
                             {
                                 hasToolCalls = true;
+                                turnToolCount += tcs.GetArrayLength();
                                 foreach (var tc in tcs.EnumerateArray())
                                 {
                                     var toolName = SanitizeAntigravityLabel(Str(tc, "name"), AgyMaxMetaChars);
-                                    if (toolName is not null) lastTool = toolName;
+                                    if (toolName is not null)
+                                    {
+                                        lastTool = toolName;
+                                        if (toolName.Equals("ask_question", StringComparison.OrdinalIgnoreCase))
+                                            hasAskQuestion = true;
+                                    }
                                 }
                             }
 
@@ -723,16 +749,22 @@ public sealed partial class SessionMonitor
                             if (stepStatus == "ERROR") // a failed response ends the turn, even with tool calls in it
                             {
                                 inFlight = false;
+                                awaitingQuestion = false;
+                                activity = null;
                                 outcome = "failed";
                             }
                             else if (stepStatus == "RUNNING" || hasToolCalls)
                             {
                                 inFlight = true;
+                                awaitingQuestion = hasAskQuestion;
+                                activity = hasAskQuestion ? "waiting" : (hasToolCalls ? "tool" : "thinking");
                                 outcome = null;
                             }
                             else
                             {
                                 inFlight = false;
+                                awaitingQuestion = false;
+                                activity = null;
                                 outcome = "completed";
                             }
                             lastActivityAt = ts ?? lastActivityAt;
@@ -740,11 +772,22 @@ public sealed partial class SessionMonitor
                         else if (type == "ERROR_MESSAGE")
                         {
                             inFlight = false;
+                            awaitingQuestion = false;
+                            activity = null;
                             outcome = "failed";
                             lastActivityAt = ts ?? lastActivityAt;
                         }
                         else
                         {
+                            if (type == "GENERIC")
+                            {
+                                awaitingQuestion = false;
+                                if (inFlight) activity = "thinking";
+                            }
+                            else if (type == "TOOL_RESPONSE" && inFlight)
+                            {
+                                activity = "thinking";
+                            }
                             lastActivityAt = ts ?? lastActivityAt;
                         }
                     }
@@ -762,7 +805,7 @@ public sealed partial class SessionMonitor
         }
 
         return new AgyDetails(model, inputTokens, outputTokens, cachedInputTokens,
-            lastActivityAt, turnStartedAt, inFlight, outcome, lastTool, start + lastNl + 1, tokensComplete, hasPriorChunks);
+            lastActivityAt, turnStartedAt, inFlight, outcome, lastTool, start + lastNl + 1, tokensComplete, hasPriorChunks, awaitingQuestion, turnToolCount, activity);
     }
 
     private static string? SanitizeAntigravityLabel(string? raw, int maxChars)

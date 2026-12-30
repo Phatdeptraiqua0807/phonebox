@@ -15894,7 +15894,7 @@ window.PhoneBoxLocaleData = Object.assign(window.PhoneBoxLocaleData || {}, {
       "PHONE": "Điện thoại",
       "PING": "PING",
       "Pair another computer over Wi-Fi to switch here": "Cặp máy tính khác qua Wi-Fi để chuyển sang đây",
-      "Pause": "Ngừng lại",
+      "Pause": "Pause",
       "Pause recording": "Dừng ghi âm",
       "Pause stack rotation": "Dừng quay đống",
       "Pausing {player} in {n} min": "Đang tạm dừng {player} trong {n} phút",

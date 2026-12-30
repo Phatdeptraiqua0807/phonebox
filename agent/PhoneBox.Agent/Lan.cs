@@ -198,9 +198,12 @@ public static class Lan
         // Spotify library widget (#1283)
         || path == "/api/controls/spotify/library"
         || path == "/api/controls/plex/state" || path.StartsWithSegments("/api/controls/plex/action")
-        || path == "/api/controls/state" || path == "/api/controls/levels" || path == "/api/controls/listen" || path.StartsWithSegments("/api/controls/radio-logo") || path.StartsWithSegments("/api/controls/command") || path.StartsWithSegments("/api/controls/obs")
+        || path == "/api/controls/state" || path == "/api/controls/levels" || path == "/api/controls/listen" || path.StartsWithSegments("/api/controls/running-apps") || path.StartsWithSegments("/api/controls/radio-logo") || path.StartsWithSegments("/api/controls/command") || path.StartsWithSegments("/api/controls/obs")
         || path.StartsWithSegments("/api/state") || path.StartsWithSegments("/api/config") || path.StartsWithSegments("/api/art")
         || path.StartsWithSegments("/api/media") || path.StartsWithSegments("/api/volume") || path.StartsWithSegments("/api/quotas")
+        || path.StartsWithSegments("/api/phone-webcam") || path == "/api/phone-mic" || path == "/api/phone-mic/mute" || path == "/api/phone-mic/noise-suppression"
+        || path == "/api/media/stream" || path == "/api/media/status"
+        || path.StartsWithSegments("/api/screen-cast")
         || path == "/api/stocks" || path == "/api/stocks/minutes"
         || path == "/api/guba"
         // Home Assistant voice is a paired-phone action. The URL and token stay on this computer; recognized speech
@@ -211,7 +214,7 @@ public static class Lan
         // it (browser panels are cut by the Origin check, the webhook key is not an IsWebhook path), never the URL body.
         || path == "/api/opencode/chat"
         // the Synced lyrics widget: the playing track's lyrics (LRCLIB is asked only for a widget with its lookup on)
-        || path == "/api/lyrics" || path == "/api/wallpaper" || path == "/api/font" || path == "/api/llamaswap"
+        || path == "/api/lyrics" || path == "/api/wallpaper" || path == "/api/wallpaper/depth" || path == "/api/font" || path == "/api/llamaswap"
         // the Basalt widget: the engine's status and its own numbers (speed, slot and cache pressure, totals,
         // the expert map) - aggregates only, nothing from a chat. The address and API key stay on this computer;
         // the engine is asked for its metrics by the agent alone.

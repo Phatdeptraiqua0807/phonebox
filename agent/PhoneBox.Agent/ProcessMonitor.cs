@@ -46,8 +46,9 @@ public sealed class ProcessMonitor(ILogger<ProcessMonitor> log, SessionMonitor s
     private readonly int _session = Process.GetCurrentProcess().SessionId;
     private readonly int _selfPid = Environment.ProcessId;
     private readonly int _cores = Environment.ProcessorCount;
+    private const int MaxCachedIcons = 32;
     private readonly ConcurrentDictionary<string, (string Title, string? Path)> _meta = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, byte[]?> _icons = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, (byte[] Bytes, long LastUsed)> _icons = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<int, string?> _args = new();
     // Group by app: the app row each process belongs to (keyed by pid, checked against the name), the app's title and a
     // program path for its icon, and each program file's product name (Windows)
@@ -100,6 +101,9 @@ public sealed class ProcessMonitor(ILogger<ProcessMonitor> log, SessionMonitor s
                     _appGroups = [];
                     _args.Clear();
                     _appOf.Clear();
+                    if (_meta.Count > 64) _meta.Clear();
+                    if (_appMeta.Count > 64) _appMeta.Clear();
+                    if (_product.Count > 64) _product.Clear();
                 }
                 await Task.Delay(250, ct); // wake up quickly once requests arrive
             }
@@ -488,7 +492,12 @@ public sealed class ProcessMonitor(ILogger<ProcessMonitor> log, SessionMonitor s
 
     public byte[]? Icon(string name)
     {
-        if (_icons.TryGetValue(name, out var cached) && cached is not null) return cached;
+        var now = Environment.TickCount64;
+        if (_icons.TryGetValue(name, out var cached))
+        {
+            _icons[name] = (cached.Bytes, now);
+            return cached.Bytes;
+        }
         var meta = default((string Title, string? Path));
         if (ProcessApps.IsApp(name)) _appMeta.TryGetValue(name, out meta);
         else if (!_meta.TryGetValue(name, out meta) || meta.Path is null)
@@ -525,7 +534,15 @@ public sealed class ProcessMonitor(ILogger<ProcessMonitor> log, SessionMonitor s
             catch { }
         }
 #endif
-        if (png is not null) _icons[name] = png;
+        if (png is not null)
+        {
+            _icons[name] = (png, now);
+            if (_icons.Count > MaxCachedIcons)
+            {
+                foreach (var old in _icons.OrderBy(kv => kv.Value.LastUsed).Take(_icons.Count - MaxCachedIcons))
+                    _icons.TryRemove(old.Key, out _);
+            }
+        }
         return png;
     }
 

@@ -221,7 +221,25 @@ public sealed partial class ControlDeck : BackgroundService
     /// with "Show sound levels on Linux" on), so asking here starts nothing.
     /// </summary>
     internal static void MapLevels(IEndpointRouteBuilder app) =>
-        app.MapGet("/api/controls/levels", (ControlDeck deck) => Results.Json(deck.Levels()));
+        app.MapGet("/api/controls/levels", (ControlDeck deck, PhoneMic? phoneMic) =>
+        {
+            var lv = deck.Levels();
+            return Results.Json(new
+            {
+                devices = lv.Devices,
+                sessions = lv.Sessions,
+                phoneMic = phoneMic is not null && phoneMic.Enabled
+                    ? new
+                    {
+                        peak = Math.Round(phoneMic.Buffer.Peak, 3),
+                        muted = phoneMic.Muted,
+                        live = phoneMic.State == "live" && phoneMic.OutputDevice is not null,
+                        inUse = phoneMic.InUse,
+                        state = phoneMic.State,
+                    }
+                    : null,
+            });
+        });
 
     internal const int LevelsCacheMs = 100;
     private readonly Lock _levelsGate = new();

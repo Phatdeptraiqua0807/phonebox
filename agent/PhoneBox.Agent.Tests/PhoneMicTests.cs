@@ -420,4 +420,128 @@ public sealed class PhoneMicTests
         }
         finally { PhoneDevices.Mic = mic; }
     }
+
+    [Fact]
+    public void ResamplerMatchesPairedCaptureAndPreservesExactPitch()
+    {
+        // Steam Streaming Microphone: Render 48 kHz 2ch vs Capture 44.1 kHz 1ch 32-bit -> Exclusive 44.1 kHz 2ch dual-mono
+        var plan = PcmResampler.MatchPairedCaptureExclusive(
+            "Speakers (Steam Streaming Microphone)", 48000, 2,
+            [("Microphone (Steam Streaming Microphone)", 44100, 1, 32)]);
+        Assert.Equal((44100, 2, true), plan);
+
+        // Matched cable (VB-CABLE 48 kHz 2ch <-> 48 kHz 2ch) stays on standard Shared mode
+        Assert.Null(PcmResampler.MatchPairedCaptureExclusive(
+            "CABLE Input (VB-Audio Virtual Cable)", 48000, 2,
+            [("CABLE Output (VB-Audio Virtual Cable)", 48000, 2, 32)]));
+
+        // Feed 1000 Hz 48 kHz stereo sine into PcmJitterBuffer, resample to 44.1 kHz dual-mono, verify exact 1000 Hz zero-crossing rate
+        var buf = new PcmJitterBuffer(10, 400);
+        const int srcRate = 48000, dstRate = 44100, srcFrames = 4800; // 100 ms
+        var srcPcm = new byte[srcFrames * 4];
+        for (var i = 0; i < srcFrames; i++)
+        {
+            var s = (short)Math.Round(16000 * Math.Sin(2 * Math.PI * 1000.0 * i / srcRate));
+            System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(srcPcm.AsSpan(i * 4), s);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(srcPcm.AsSpan(i * 4 + 2), s);
+        }
+        buf.Write(srcPcm);
+
+        var resampler = new PcmResampler(buf, dstRate, 2, downmixMono: true);
+        var outPcm = new byte[3600 * 4]; // ~81.6 ms at 44.1 kHz
+        resampler.Read(outPcm);
+
+        // Verify L == R (dual-mono) and count rising zero crossings (~81.6 cycles at 1000 Hz)
+        var crossings = 0;
+        short prev = 0;
+        for (var i = 0; i < 3600; i++)
+        {
+            var l = System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(outPcm.AsSpan(i * 4));
+            var r = System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(outPcm.AsSpan(i * 4 + 2));
+            Assert.Equal(l, r);
+            if (i > 0 && prev <= 0 && l > 0) crossings++;
+            prev = l;
+        }
+        Assert.InRange(crossings, 79, 84);
+    }
+
+    [Fact]
+    public void PhoneWebcamComputesAutoRotationAndBackCameraFlipFilters()
+    {
+        // Galaxy A12: back sensor=90°, front sensor=270°
+        Assert.Equal(0, PhoneWebcam.ComputeCameraRotationCw("front", 270, 1));   // landscape left
+        Assert.Equal(0, PhoneWebcam.ComputeCameraRotationCw("back", 90, 1));
+        Assert.Equal(180, PhoneWebcam.ComputeCameraRotationCw("front", 270, 3)); // landscape right (flipped 180°)
+        Assert.Equal(180, PhoneWebcam.ComputeCameraRotationCw("back", 90, 3));
+        Assert.Equal(270, PhoneWebcam.ComputeCameraRotationCw("front", 270, 0)); // portrait upright
+        Assert.Equal(90, PhoneWebcam.ComputeCameraRotationCw("back", 90, 0));
+
+        // Back camera gets hflip (simplifying 180° + hflip -> vflip); front keeps OBS un-mirrored
+        Assert.Equal("scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720",
+            PhoneWebcam.BuildVideoFilter(0, horizontalFlip: false, 1280, 720));
+        Assert.Equal("hflip,scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720",
+            PhoneWebcam.BuildVideoFilter(0, horizontalFlip: true, 1280, 720));
+        Assert.Equal("vflip,scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720",
+            PhoneWebcam.BuildVideoFilter(180, horizontalFlip: true, 1280, 720));
+        Assert.Equal("transpose=1,hflip,scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720",
+            PhoneWebcam.BuildVideoFilter(90, horizontalFlip: true, 1280, 720));
+        Assert.Equal("transpose=2,scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720",
+            PhoneWebcam.BuildVideoFilter(270, horizontalFlip: false, 1280, 720));
+
+        Assert.Equal(3, PhoneWebcam.ParseDisplayRotation("mCurrentOrientation=3"));
+        Assert.Equal(90, PhoneWebcam.ParseSensorOrientation("Facing: Back\n  Orientation: 90\nFacing: Front\n  Orientation: 270", "back"));
+        Assert.Equal(270, PhoneWebcam.ParseSensorOrientation("Facing: Back\n  Orientation: 90\nFacing: Front\n  Orientation: 270", "front"));
+    }
+
+    [Fact]
+    public void PairedCaptureNeedleMatchesVirtualMicDevices()
+    {
+        Assert.Equal("Steam Streaming Microphone", PhoneMic.PairedCaptureNeedle("Speakers (Steam Streaming Microphone)"));
+        Assert.Equal("CABLE Output", PhoneMic.PairedCaptureNeedle("CABLE Input (VB-Audio Virtual Cable)"));
+        Assert.Equal("CABLE Output", PhoneMic.PairedCaptureNeedle("CABLE Input"));
+        Assert.Equal("Custom Cable", PhoneMic.PairedCaptureNeedle("Custom Cable"));
+        Assert.Null(PhoneMic.PairedCaptureNeedle("   "));
+    }
+
+    [Fact]
+    public void OnDemandHoldsSessionOnlyWhileUsedAndDuringGracePeriod()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "pb-pm-ondemand-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var cfg = new ConfigStore(Path.Combine(dir, "config.json"), ConfigStore.DefaultStatInterval);
+            var consumer = false;
+            var mic = new PhoneMic(cfg, adb: null, NullLogger<PhoneMic>.Instance, output: null, _ => consumer);
+            var c = new PhoneMicConfig { Enabled = true, OnDemand = true, IdleReleaseSec = 5 };
+
+            // Initially idle -> no session held
+            Assert.False(mic.UpdateDemand(c, nowMs: 1000));
+            Assert.False(mic.InUse);
+            Assert.False(mic.ShouldHoldSession(c, nowMs: 1000));
+
+            // PC app opens virtual mic -> active immediately
+            consumer = true;
+            Assert.True(mic.UpdateDemand(c, nowMs: 2000));
+            Assert.True(mic.InUse);
+            Assert.True(mic.ShouldHoldSession(c, nowMs: 2000));
+
+            // PC app closes virtual mic -> InUse drops immediately, session held through 5s grace
+            consumer = false;
+            Assert.False(mic.UpdateDemand(c, nowMs: 3000));
+            Assert.False(mic.InUse);
+            Assert.True(mic.ShouldHoldSession(c, nowMs: 6500));
+
+            // Once 5s grace elapses -> session released
+            Assert.False(mic.ShouldHoldSession(c, nowMs: 7000));
+
+            // With OnDemand disabled -> always held
+            c.OnDemand = false;
+            Assert.True(mic.ShouldHoldSession(c, nowMs: 99999));
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
+    }
 }

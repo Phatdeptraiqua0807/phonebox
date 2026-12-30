@@ -14,9 +14,10 @@ public static class TrackpadHandler
     /// <summary>The multi-finger gestures the phone sends: <c>swipe3up</c>, <c>swipe4left</c>, <c>spread</c>, <c>pinch</c>.</summary>
     internal static readonly Regex GestureName = new("^(?:swipe(?<n>[34])(?<dir>up|down|left|right)|(?<pinch>spread|pinch))$", RegexOptions.Compiled);
 
-    /// <summary>A Trackpad widget with "control" on, or a Camera widget on this phone's pages that controls this computer's screen on this route.</summary>
+    /// <summary>A Trackpad widget with "control" on, Fluent Home's built-in Touchpad mode, or a Camera widget controlling this computer's screen.</summary>
     public static bool IsAllowed(AgentConfig config, CameraRoute route, string? deviceId = null) =>
-        config.Widgets(enabledPagesOnly: true).Any(w => w.Type == "trackpad" && w.Bool("control") == true) || CameraFeeds.AnyControls(config, route, deviceId);
+        config.Widgets(enabledPagesOnly: true).Any(w => (w.Type == "trackpad" && w.Bool("control") == true) || w.Type == "fluent-home")
+        || CameraFeeds.AnyControls(config, route, deviceId);
 
     private static volatile bool _executionErrorLogged;
 

@@ -33,7 +33,9 @@ public sealed record Approval(string Id, string Source, string Session, string P
     ApprovalOption[]? Options = null, bool Custom = false, bool Always = false,
     long AlwaysNotBefore = 0, string? AlwaysPattern = null, bool HighRisk = false, bool Reply = false,
     string? UntitledProject = null, string? Machine = null,
-    [property: System.Text.Json.Serialization.JsonIgnore] string? MachineId = null);
+    [property: System.Text.Json.Serialization.JsonIgnore] string? MachineId = null,
+    bool MultiSelect = false, bool CanGoBack = false, string? PreviousAnswer = null,
+    int QuestionIndex = 0, int QuestionTotal = 0);
 
 /// <summary>One answer an agent question can be answered with.</summary>
 public sealed record ApprovalOption(string Value, string Label, string? Description);
@@ -55,6 +57,15 @@ public sealed class ApprovalStore(PushStore events, ILogger<ApprovalStore> log, 
     /// <summary>Cards one remote Claude Code machine may have waiting at once (see <see cref="Approval.MachineId"/>).</summary>
     internal const int MaxPerMachine = 20;
     private readonly object _machineGate = new();
+
+    /// <summary>Sentinel decision value returned by <see cref="AskAsync"/> when the user steps back to the previous question.</summary>
+    internal const string BackSentinel = "\u001b__PHONEBOX_BACK__";
+
+    /// <summary>Raised when a new approval or question card is queued for the phone.</summary>
+    public event Action<Approval>? Offered;
+
+    /// <summary>Raised when a pending card completes, times out, or is withdrawn (keeps PC &amp; phone UIs in sync).</summary>
+    public event Action<string>? Resolved;
 
     /// <summary>When the phone last polled the agent; approvals are only offered to a phone that is actually there.</summary>
     public static long PhoneLastSeen;
@@ -152,6 +163,7 @@ public sealed class ApprovalStore(PushStore events, ILogger<ApprovalStore> log, 
             }
         }
         events.Emit("approval", JsonSerializer.SerializeToElement(new { id = a.Id }));
+        try { Offered?.Invoke(a); } catch (Exception ex) { log.LogDebug(ex, "approval offered listener failed"); }
         // the log follows the card's read path: with title sharing off, the workspace name is logged
         // instead of the chat title, so logs people attach to bug reports keep prompt-derived text out
         var loggedProject = a.Source == "WorkBuddy" && a.UntitledProject is { } plain
@@ -185,6 +197,7 @@ public sealed class ApprovalStore(PushStore events, ILogger<ApprovalStore> log, 
             {
                 _pending.TryRemove(new KeyValuePair<string, Pending>(a.Id, pending));
                 events.Emit("approval-done", JsonSerializer.SerializeToElement(new { id = a.Id }));
+                try { Resolved?.Invoke(a.Id); } catch (Exception ex) { log.LogDebug(ex, "approval resolved listener failed"); }
             }
         }
     }
@@ -214,6 +227,12 @@ public sealed class ApprovalStore(PushStore events, ILogger<ApprovalStore> log, 
             // reads "skip"
             if (!p.Decision.TrySetResult(null)) return false;
             log.LogInformation("approval {Id}: {Decision} from the phone", id, decision);
+            return true;
+        }
+        if (a.Kind == "question" && a.CanGoBack && decision == "back")
+        {
+            if (!p.Decision.TrySetResult(BackSentinel)) return false;
+            log.LogInformation("approval {Id}: back to previous question", id);
             return true;
         }
         if (a.Kind == "question")

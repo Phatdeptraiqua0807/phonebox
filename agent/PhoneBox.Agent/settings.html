@@ -1376,12 +1376,35 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
         <div class="row" style="margin-bottom:8px"><button class="btn sm" id="phoneMicSetup" data-setup="/api/phone-mic/setup" data-i18n="s.phoneMic.setup">Set up</button><span class="hint" id="phoneMicSetupState" aria-live="polite"></span></div>
         <p class="hint" id="phoneMicHint" style="margin:0 0 12px" data-i18n="s.phoneMic.hint">The phone's mic plays into a virtual cable such as VB-CABLE; apps pick the cable's other end (CABLE Output) as their microphone. Set up checks for the cable, downloads scrcpy-server 5.0.1 from GitHub if it is missing, and turns the mic on. The phone must be on USB. It needs Android 11 or later. More options: Advanced › JSON (phoneMic).</p>
         <div class="row" style="margin:4px 0 8px"><label class="switch"><input type="checkbox" data-bind="phoneMic.startMuted" aria-labelledby="phoneMicMutedLabel"><span></span></label> <span id="phoneMicMutedLabel" data-i18n="s.phoneMic.startMuted">Start muted</span></div>
+        <div class="row" style="margin:4px 0 4px"><label class="switch"><input type="checkbox" data-bind="phoneMic.noiseSuppression" aria-labelledby="phoneMicRnNoiseLabel"><span></span></label> <span id="phoneMicRnNoiseLabel">AI Noise Suppression (RNNoise)</span></div>
+        <p class="hint" style="margin:0 0 8px">Filters keyboard clicks, fan hum and background noise in real time (~10 ms, &lt;1% CPU). Streams 48 kHz Opus (64–96 kbps) natively over USB/Wi-Fi with drift-free adaptive buffering.</p>
         <div class="row" style="margin:4px 0 4px"><label class="switch"><input type="checkbox" data-bind="phoneMic.source" data-type="callFilter" aria-labelledby="phoneMicFilterLabel" aria-describedby="phoneMicFilterHint"><span></span></label> <span id="phoneMicFilterLabel" data-i18n="s.phoneMic.callFilter">Use the phone's call filter</span></div>
         <p class="hint" id="phoneMicFilterHint" style="margin:0 0 8px" data-i18n="s.phoneMic.callFilterHint">Android's own filter for calls: less noise and echo. What it removes depends on the phone, and the voice can sound quieter or thinner.</p>
         <div class="row" style="margin:4px 0 4px"><label class="switch"><input type="checkbox" data-bind="phoneMic.bluetooth" aria-labelledby="phoneMicBluetoothLabel"><span></span></label> <span id="phoneMicBluetoothLabel" data-i18n="s.phoneMic.bluetooth">Use the Bluetooth headset's microphone</span></div>
         <p class="hint" style="margin:0 0 8px" data-i18n="s.phoneMic.bluetoothHint">While the mic is on and not muted, the phone keeps a call link to the connected Bluetooth headset and records from its microphone. Meanwhile everything the headset plays, computer audio included, has call quality; mute the mic to get music quality back.</p>
         <div class="row"><button class="btn sm" id="phoneMicMute" data-i18n="s.phoneMic.toggle">Mute / unmute</button><span class="hint" id="phoneMicState"></span></div>
         <p class="hint" style="margin:6px 0 0" data-i18n="s.phoneMic.muteNote">Mute only silences the mic on this computer; while the phone mic is on, the phone keeps recording. Turn it off to stop recording.</p>
+      </div>
+
+      <div class="card" data-status="phoneWebcam.autoOnDemand" data-area="device" id="phoneWebcamCard">
+        <h3>Phone webcam (Windows 11 Native Virtual Camera)</h3>
+        <div class="row" style="margin-bottom:8px"><label class="switch"><input type="checkbox" data-bind="phoneWebcam.autoOnDemand"><span></span></label> <span>Auto On-Demand: wake phone camera automatically when a PC app opens "PhoneBox Camera"</span></div>
+        <div class="grid2" style="margin-bottom:8px">
+          <div class="field"><label for="phoneWebcamQuality">Quality profile</label>
+            <select id="phoneWebcamQuality" data-bind="phoneWebcam.quality">
+              <option value="auto">Auto (USB: 1080p30 · Wi-Fi: 720p30)</option>
+              <option value="720p">720p @ 30 fps (lowest latency)</option>
+              <option value="1080p">1080p @ 30 fps (sharpest)</option>
+            </select></div>
+          <div class="field"><label for="phoneWebcamFacing">Default camera</label>
+            <select id="phoneWebcamFacing" data-bind="phoneWebcam.facing">
+              <option value="front">Front</option>
+              <option value="back">Back</option>
+            </select></div>
+        </div>
+        <div class="row" style="margin:4px 0 8px"><label class="switch"><input type="checkbox" data-bind="phoneWebcam.viewfinder"><span></span></label> <span>Show zero-bandwidth native viewfinder on phone while streaming</span></div>
+        <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sm" id="phoneMediaInstallDrivers">Register PhoneBox Camera + VB-CABLE (Admin)</button><span class="hint" id="phoneWebcamState"></span></div>
+        <p class="hint" style="margin:6px 0 0">Streams hardware H.264 natively from the PhoneBox app over USB/Wi-Fi and decodes on your GPU via Windows Media Foundation (no ffmpeg). Falls back automatically to OBS Virtual Camera if "PhoneBox Camera" is not registered yet.</p>
       </div>
 
       <div class="card" data-status="night.enabled,display.nightWhenDark,display.nightWhenUnreachable" data-area="device" id="nightCard">
@@ -1414,7 +1437,7 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
           <div class="field" style="margin:0"><label data-i18n="lang.label">Language</label>
             <select data-bind="display.language" id="displayLangSel"></select></div>
           <div class="field" style="margin:0"><label data-i18n="s.display.theme">Theme</label>
-            <select data-bind="display.theme"><option value="default" data-i18n="s.display.theme.default">Default</option><option value="system" data-i18n="lang.auto">Follow system</option><option value="amoled" data-i18n="s.display.theme.amoled">AMOLED black</option><option value="midnight" data-i18n="s.display.theme.midnight">Midnight blue</option><option value="warm" data-i18n="s.display.theme.warm">Warm</option><option value="graphite" data-i18n="s.display.theme.graphite">Graphite</option><option value="white" data-i18n="s.display.theme.white">White</option><option value="instrument" data-i18n="s.display.theme.instrument">Instrument</option><option value="terminal" data-i18n="s.display.theme.terminal">Terminal</option><option value="neumorphism" data-i18n="s.display.theme.neumorphism">Neumorphism</option><option value="depth" data-i18n="s.display.theme.depth">Depth</option><option value="umber" data-i18n="s.display.theme.umber">Umber</option><option value="slate" data-i18n="s.display.theme.slate">Slate</option><option value="paper" data-i18n="s.display.theme.paper">Paper</option></select></div>
+            <select data-bind="display.theme"><option value="default" data-i18n="s.display.theme.default">Default</option><option value="system" data-i18n="lang.auto">Follow system</option><option value="amoled" data-i18n="s.display.theme.amoled">AMOLED black</option><option value="midnight" data-i18n="s.display.theme.midnight">Midnight blue</option><option value="warm" data-i18n="s.display.theme.warm">Warm</option><option value="graphite" data-i18n="s.display.theme.graphite">Graphite</option><option value="white" data-i18n="s.display.theme.white">White</option><option value="instrument" data-i18n="s.display.theme.instrument">Instrument</option><option value="terminal" data-i18n="s.display.theme.terminal">Terminal</option><option value="neumorphism" data-i18n="s.display.theme.neumorphism">Neumorphism</option><option value="depth" data-i18n="s.display.theme.depth">Depth</option><option value="umber" data-i18n="s.display.theme.umber">Umber</option><option value="slate" data-i18n="s.display.theme.slate">Slate</option><option value="paper" data-i18n="s.display.theme.paper">Paper</option><option value="fluent">Fluent UI</option></select></div>
           <div class="field" style="margin:0"><label data-i18n="s.display.font">Font</label>
             <select data-bind="display.fontStyle"><option value="system" data-i18n="s.display.font.system">System</option><option value="rounded" data-i18n="s.display.font.rounded">Rounded</option><option value="serif" data-i18n="s.display.font.serif">Serif</option><option value="mono" data-i18n="s.display.font.mono">Mono</option></select></div>
           <div class="field" style="margin:0"><label data-i18n="s.display.accent">Accent colour</label><input type="color" data-bind="display.accent" style="width:56px;height:36px;padding:2px"></div>
@@ -1456,6 +1479,12 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
             <div class="field" style="margin:0;width:110px"><label data-i18n="s.display.wallpaperBlur">Blur (px)</label><input type="number" min="0" max="20" data-bind="display.wallpaper.blur" data-type="int"></div>
           </div>
           <span class="hint" data-i18n="s.display.wallpaperHint">A JPEG, PNG or WEBP picture (up to 4 MB) behind every page. It is saved at once; Darken and Blur are saved with the other settings.</span></div>
+        <div class="field" style="max-width:640px"><label for="depthWpBase">Depth-effect wallpaper (base image path)</label>
+          <input type="text" id="depthWpBase" data-bind="display.wallpaper.wallpaperBasePath" placeholder="C:\Users\admin\Pictures\TranscodedWallpaper.jpg" spellcheck="false">
+          <span class="hint">Full local path to the base JPEG/PNG/WEBP wallpaper for the Fluent Home depth-effect clock.</span></div>
+        <div class="field" style="max-width:640px"><label for="depthWpFg">Depth-effect wallpaper (foreground cutout PNG path)</label>
+          <input type="text" id="depthWpFg" data-bind="display.wallpaper.wallpaperForegroundPath" placeholder="C:\Users\admin\Pictures\TranscodedWallpaperfg.png" spellcheck="false">
+          <span class="hint">Full local path to the matching transparent-sky foreground PNG layered in front of the clock.</span></div>
         <div class="field" style="max-width:420px"><label data-i18n="s.display.orientation">Orientation</label>
           <select data-bind="display.orientation"><option value="landscape" data-i18n="s.display.orientation.landscape">Landscape</option><option value="portrait" data-i18n="s.display.orientation.portrait">Portrait</option><option value="auto" data-i18n="s.display.orientation.auto">Follow the phone</option></select>
           <span class="hint" data-i18n="s.display.orientationHint">You design pages in landscape; in portrait the panel arranges the widgets by itself, top to bottom. Tablets use the same pages, just bigger.</span></div>
@@ -1548,9 +1577,11 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
           <span class="hint" id="controlsSideHint" data-i18n="s.display.controlsSideHint">Left or Right wins over the top option above. A page bar set to Bottom goes to the same side.</span></div>
         <div class="row" style="gap:16px;margin-top:8px;align-items:flex-end;flex-wrap:wrap">
           <div class="field" style="margin:0"><label data-i18n="s.display.pageBar">Page navigation</label>
-            <select data-bind="display.pageBar"><option value="dots" data-i18n="s.display.pageBar.dots">Dots</option><option value="auto" data-i18n="s.display.pageBar.auto">Page bar when you touch the dots</option><option value="bar" data-i18n="s.display.pageBar.bar">Page bar, always shown</option><option value="hidden" data-i18n="s.display.pageBar.hidden">Hidden</option></select></div>
+            <select data-bind="display.pageBar"><option value="dots" data-i18n="s.display.pageBar.dots">Dots</option><option value="auto" data-i18n="s.display.pageBar.auto">Page bar when you touch the dots</option><option value="bar" data-i18n="s.display.pageBar.bar">Page bar, always shown</option><option value="rail">Icon rail (Fluent)</option><option value="hidden" data-i18n="s.display.pageBar.hidden">Hidden</option></select></div>
           <div class="field" style="margin:0"><label data-i18n="s.display.pageBarSide">Page bar position</label>
             <select data-bind="display.pageBarSide"><option value="bottom" data-i18n="s.display.pageBarSide.bottom">Bottom</option><option value="left" data-i18n="s.display.pageBarSide.left">Left</option><option value="right" data-i18n="s.display.pageBarSide.right">Right</option></select></div>
+          <div class="field" style="margin:0"><label for="displayPageSwipeDir">Swipe direction</label>
+            <select id="displayPageSwipeDir" data-bind="display.pageSwipeDirection"><option value="horizontal">Horizontal (left / right)</option><option value="vertical">Vertical (up / down)</option></select></div>
         </div>
         <span class="hint" data-i18n="s.display.pageBarHint">The page bar shows each page's icon and name; tap one to go there. Always shown, it takes a strip of the screen and the pages get a little smaller.</span>
         <label class="check"><input type="checkbox" data-bind="display.ringPages"> <span data-i18n="s.display.ringPages">Pages in a ring: past the last page, the first one comes in as you swipe</span></label>
@@ -1581,12 +1612,10 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
 
       <div class="card" data-area="device">
         <h3 data-i18n="s.pageSwitch.title">Page switching</h3>
-        <p class="hint" style="margin:0 0 12px" data-i18n="s.pageSwitch.lead">How rules, webhooks and the idle return change the page. Instead of jumping, the phone shows “Claude needs me — switching to AI in 3…” with Stay and Go now, then fades over. It never pulls a page away while you are using the panel, and rules that fire one after another wait their turn instead of bouncing the screen back and forth.</p>
+        <p class="hint" style="margin:0 0 12px" data-i18n="s.pageSwitch.lead">How rules and webhooks change the page. Instead of jumping, the phone shows “Claude needs me — switching to AI in 3…” with Stay and Go now, then fades over. It never pulls a page away while you are using the panel, and rules that fire one after another wait their turn instead of bouncing the screen back and forth.</p>
         <div class="grid2">
           <div class="field"><label data-i18n="s.pageSwitch.homePage">Home page</label><select id="homePageSel" onchange="cfg.display.homePage = this.value || null; changed(); renderPageEditor()"></select>
-            <span class="hint" data-i18n="s.pageSwitch.homePageHint">Where the idle return and the Back key go.</span></div>
-          <div class="field"><label data-i18n="s.pageSwitch.backHome">Back home after (seconds without a touch, 0 = never)</label><input type="number" min="0" max="3600" data-bind="display.idleReturnSec" data-type="int">
-            <span class="hint" data-i18n="s.pageSwitch.backHomePerPage">Each page can override this (page editor › Back home after).</span></div>
+            <span class="hint">Where the Back key goes.</span></div>
           <div class="field"><label data-i18n="s.pageSwitch.countdown">Countdown before switching (seconds, 0 = at once)</label><input type="number" min="0" max="30" data-bind="display.switchCountdownSec" data-type="int"></div>
           <div class="field"><label data-i18n="s.pageSwitch.grace">Don't interrupt for (seconds after I touch the panel)</label><input type="number" min="0" max="600" data-bind="display.touchGraceSec" data-type="int"></div>
           <div class="field"><label data-i18n="s.pageSwitch.minDwell">At least (seconds between two automatic switches)</label><input type="number" min="0" max="600" data-bind="display.minDwellSec" data-type="int"></div>
@@ -1685,6 +1714,7 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
         <p class="hint" style="margin:0 0 12px" data-i18n="s.antigravity.hint">Show recent Antigravity chats on the AI sessions widget (off by default). Only step metadata and token counters are kept; prompts, replies and tool arguments are never shown, stored or sent.</p>
         <div class="row" style="margin-bottom:8px"><label class="switch"><input type="checkbox" data-bind="antigravity.sessions" aria-labelledby="antigravitySessionsLabel"><span></span></label> <span id="antigravitySessionsLabel" data-i18n="s.antigravity.sessions">Show Antigravity sessions</span></div>
         <label class="check"><input type="checkbox" data-bind="antigravity.shareSessionTitles"> <span data-i18n="s.antigravity.shareSessionTitles">Show Antigravity chat titles on the phone (Antigravity draws them from the conversation)</span></label>
+        <label class="check"><input type="checkbox" data-bind="antigravity.shareConversation"> <span>Show Antigravity chat, tool steps, and questions on the phone</span></label>
       </div>
 
       <div class="card" data-status="vibe.sessions" data-area="ai">
@@ -1913,8 +1943,10 @@ codex</pre>
         <div class="row" style="margin-bottom:8px"><label class="switch"><input type="checkbox" data-bind="gentleShell.phoneApprovals" aria-labelledby="gentleShellAskOnPhoneLabel"><span></span></label> <span id="gentleShellAskOnPhoneLabel" data-i18n="s.gentleShell.askOnPhone">Ask on the phone for Gentle Shell</span></div>
 
         <div class="row" style="margin:14px 0 8px"><b style="min-width:92px">Antigravity</b><button class="btn" id="antigravityHookBtn" data-i18n="s.claude.installHook">Install hook</button><span class="hint" id="antigravityHookState"></span></div>
-        <p class="hint" style="margin:-2px 0 12px" data-i18n="s.antigravity.approvalsHint">Antigravity's PreToolUse hook runs before shell commands, file writes/edits, MCP calls and browser actions. While a phone is connected, each one waits for Allow or Deny there; without a phone, or with no answer, Antigravity falls back to its own prompt. Install hook merges one phonebox-approvals entry into ~/.gemini/config/hooks.json (backing up the existing file first); Remove hook removes only that entry.</p>
+        <p class="hint" style="margin:-2px 0 12px" data-i18n="s.antigravity.approvalsHint">Default mode ("Questions only") hooks only ask_question so Full Access on PC never gets interrupted by command/file approvals. Switch to "Questions + Command approvals" if you run without Full Access, then click Reinstall hook.</p>
         <div class="row" style="margin-bottom:8px"><label class="switch"><input type="checkbox" data-bind="antigravity.phoneApprovals" aria-labelledby="antigravityAskOnPhoneLabel"><span></span></label> <span id="antigravityAskOnPhoneLabel" data-i18n="s.antigravity.askOnPhone">Ask on the phone for Antigravity</span></div>
+        <div class="field" style="max-width:340px;margin-bottom:8px"><label for="antigravityApprovalMode">Antigravity hook mode</label><select id="antigravityApprovalMode" data-bind="antigravity.phoneApprovalMode"><option value="questions">Questions only (ask_question — recommended for Full Access)</option><option value="all">Questions + Command &amp; file approvals</option></select></div>
+        <div class="field" style="max-width:340px"><label for="antigravityQuestionTimeout">Seconds to answer a synced PC + Phone question before IDE takes over</label><input id="antigravityQuestionTimeout" type="number" min="10" max="300" data-bind="antigravity.questionTimeoutSec"></div>
       </div>
 
       <div class="card" data-area="ai" data-search-i18n="s.quotas.activeHours">
@@ -3318,11 +3350,7 @@ function renderPageEditor() {
             if (p.id && cfg.display.homePage === p.id) cfg.display.homePage = null;
           } else delete p.subPage;
           changed(); renderPages();
-        } }), h('span')), t('s.js.subPage')),
-      h('label', { class: 'hint', title: t('s.js.backHomeAfterHint') }, t('s.js.backHomeAfter'),
-        h('select', { onchange: (e) => { p.idleSec = e.target.value === '' ? null : +e.target.value; changed(); } },
-          ...[['', `${tc('default')} (${fmtIdle(cfg.display.idleReturnSec ?? 90)})`], ['0', tc('never')], ['30', tcv('{n} s', { n: 30 })], ['60', tcv('{n} min', { n: 1 })], ['120', tcv('{n} min', { n: 2 })], ['300', tcv('{n} min', { n: 5 })], ['900', tcv('{n} min', { n: 15 })], ['3600', tc('1 hour')]]
-            .map(([v, l]) => h('option', { value: v, selected: String(p.idleSec ?? '') === v }, l))))),
+        } }), h('span')), t('s.js.subPage'))),
     p.subPage ? h('p', { class: 'hint', style: { margin: '8px 0 0' } }, t('s.js.subPageHint')) : null,
     h('div', { class: 'row', style: { gap: '10px', alignItems: 'center', marginTop: '10px' } },
       h('label', { class: 'check', title: t('s.js.photoBgHint') }, h('label', { class: 'switch' },
@@ -7584,12 +7612,41 @@ async function renderPhoneMicState() {
     const r = await (await fetch('/api/phone-mic', { cache: 'no-store' })).json();
     const m = r.mic;
     const parts = [m.output && m.state === 'live' ? m.text + ' → ' + m.output : m.text];
+    if (m.codec) parts.push(`${String(m.codec).toUpperCase()}${m.route && m.route !== 'none' ? ' (' + String(m.route).toUpperCase() + ')' : ''}`);
+    if (m.noiseSuppression) parts.push('RNNoise');
+    if (m.startupMs > 0) parts.push(`${m.startupMs} ms`);
     if (m.problem) parts.push(m.problem);
     if (m.outputProblem && m.enabled) parts.push(m.outputProblem);
     if (m.reconnects) parts.push(t('s.phoneMic.reconnects', { n: m.reconnects, ms: m.lastRecoveryMs }));
     $('phoneMicState').textContent = parts.join(' · ');
     $('phoneMicMute').disabled = !m.enabled;
   } catch (_) { $('phoneMicState').textContent = ''; }
+  if ($('phoneWebcamState')) {
+    try {
+      const w = await (await fetch('/api/phone-webcam', { cache: 'no-store' })).json();
+      const parts = [w.win11Active ? 'PhoneBox Camera (Win11 Active)' : (w.win11Registered ? 'PhoneBox Camera (Ready)' : 'OBS Fallback (not registered)')];
+      if (w.enabled) {
+        parts.push(`${w.state}${w.width ? ` ${w.width}x${w.height}` : ''}${w.fps ? ` @ ${w.fps}fps` : ''}`);
+        if (w.route && w.route !== 'none') parts.push(String(w.route).toUpperCase());
+        if (w.hwDecode) parts.push('GPU MFT');
+        if (w.startupMs > 0) parts.push(`start ${w.startupMs} ms`);
+        if (w.decodeMs > 0) parts.push(`decode ${w.decodeMs} ms`);
+      } else if (w.autoOnDemand) {
+        parts.push('Standby (Auto On-Demand)');
+      }
+      if (w.error) parts.push(w.error);
+      $('phoneWebcamState').textContent = parts.join(' · ');
+    } catch (_) {}
+  }
+}
+if ($('phoneMediaInstallDrivers')) {
+  $('phoneMediaInstallDrivers').onclick = async () => {
+    $('phoneWebcamState').textContent = 'Launching elevated setup…';
+    try {
+      const r = await (await fetch('/api/media/setup-drivers?installVbCable=true', { method: 'POST' })).json();
+      $('phoneWebcamState').textContent = r.message || (r.ok ? 'Started' : 'Failed');
+    } catch (_) { $('phoneWebcamState').textContent = 'Could not reach agent'; }
+  };
 }
 // Set up (the only thing that turns the mic on besides its switch): runs on the agent, which saves the settings
 // itself, so the page reloads them afterwards; unsaved edits would be lost, so it asks for a save first.
@@ -10948,7 +11005,7 @@ function fillDefaults() {
   if (typeof cfg.copilot.shareSessionTitles !== 'boolean') cfg.copilot.shareSessionTitles = false;
   cfg.codexBar ??= { providers: DEFAULT_PROVIDERS, rotate: true, pageSize: 2, rotateInterval: 8 }; cfg.codexBar.extraCodexHomes ??= [];
   cfg.codexBar.activeHours = { ...DEFAULT_ACTIVE_HOURS, ...cfg.codexBar.activeHours };
-  for (const [k, v] of Object.entries({ language: 'auto', hour12: false, idleReturnSec: 90, switchCountdownSec: 3, touchGraceSec: 20, minDwellSec: 15, holdMaxMin: 30, keepAwake: true, openOnConnect: true,
+  for (const [k, v] of Object.entries({ language: 'auto', hour12: false, idleReturnSec: 0, switchCountdownSec: 3, touchGraceSec: 20, minDwellSec: 15, holdMaxMin: 30, keepAwake: true, openOnConnect: true,
     finishVibrationPattern: 'default', finishVibrationStrength: 'default',
     showSeconds: true, computerTimeZone: false, newYearShow: true, weekStart: 'monday', vibrate: true, finishToast: true, finishToastSec: 3, finishStyle: 'banner', sessionTap: false, finishSound: false, approvalSound: false, notifySound: false, notifySpeak: false, tapSound: false, minimizeButton: false, finishTone: 'rising', approvalTone: 'beeps', notifyTone: 'beeps', notifyWith: 'both', finishSoundVolume: 70, volumeKeys: true, vibratePageWrap: true, artTint: true, nightWhenUnreachable: false, unreachableNightDelayMin: 5, proximityWake: true, orientation: 'landscape', tabletRows: false, phoneCardEdit: false, theme: 'default', accent: '#2dd4bf' })) cfg.display[k] ??= v;
   cfg.display.vibratePageWrap = cfg.display.vibratePageWrap !== false; // on unless a real false
