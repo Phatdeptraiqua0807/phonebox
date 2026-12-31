@@ -19,7 +19,7 @@ jacoco {
 // (PHONEBOX_STORE_FILE, PHONEBOX_STORE_PASSWORD, PHONEBOX_KEY_ALIAS, PHONEBOX_KEY_PASSWORD).
 // Without them, release builds fall back to the debug key so the project still builds anywhere.
 fun signingValue(name: String): String? =
-    (project.findProperty(name) as String?) ?: System.getenv(name)
+    ((project.findProperty(name) as String?) ?: System.getenv(name))?.takeIf { it.isNotBlank() }
 
 android {
     namespace = "net.oxog.phonebox.deskpanel"
@@ -36,7 +36,7 @@ android {
 
     signingConfigs {
         val storeFile = signingValue("PHONEBOX_STORE_FILE")
-        if (storeFile != null && file(storeFile).exists()) {
+        if (!storeFile.isNullOrBlank() && file(storeFile).exists()) {
             create("release") {
                 this.storeFile = file(storeFile)
                 storePassword = signingValue("PHONEBOX_STORE_PASSWORD")
