@@ -147,5 +147,125 @@ public class PhoneMediaWindowsTests
         var vad = denoiser.ProcessMono48k(frame);
         Assert.InRange(vad, 0f, 1f);
     }
+
+    [Fact]
+    public async Task DirectTransport_UdpHelloAckAndMultiFragmentReassemblyWorks()
+    {
+        var hub = new PhoneMediaHub(Microsoft.Extensions.Logging.Abstractions.NullLogger<PhoneMediaHub>.Instance);
+        // Set a deterministic active session token via reflection-free internal test setup? Use Start/Stop with reflection or test helper.
+        using var transport = new PhoneMediaDirectTransport(hub, Microsoft.Extensions.Logging.Abstractions.NullLogger<PhoneMediaDirectTransport>.Instance);
+        Assert.True(transport.UdpPort > 0);
+        Assert.True(transport.RawTcpPort > 0);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await transport.StartAsync(cts.Token);
+
+        // Activate a session token via reflection (internal field) so we can verify auth + reassembly end-to-end.
+        var tokField = typeof(PhoneMediaHub).GetField("_directSessionToken", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        const long token = 0x1122334455667788L;
+        tokField.SetValue(hub, token);
+
+        byte[]? receivedPayload = null;
+        MediaPacketHeader receivedHdr = default;
+        var gotPacket = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        hub.VideoPacketReceived += (hdr, mem) =>
+        {
+            receivedHdr = hdr;
+            receivedPayload = mem.ToArray();
+            gotPacket.TrySetResult();
+        };
+
+        using var udp = new System.Net.Sockets.UdpClient();
+        var ep = new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, transport.UdpPort);
+
+        // 1. Verify HELLO -> ACK handshake
+        var hello = new byte[14];
+        hello[0] = (byte)'P';
+        hello[1] = (byte)'U';
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(hello.AsSpan(2, 8), token);
+        await udp.SendAsync(hello, ep, cts.Token);
+        var ack = await udp.ReceiveAsync(cts.Token);
+        Assert.Equal(10, ack.Buffer.Length);
+        Assert.Equal((byte)'P', ack.Buffer[0]);
+        Assert.Equal((byte)'A', ack.Buffer[1]);
+        Assert.Equal(token, System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(ack.Buffer.AsSpan(2, 8)));
+
+        // 2. Send a 3000-byte multi-fragment video frame (3 chunks of <= 1360 B)
+        var logical = new byte[MediaPacketHeader.Size + 3000];
+        var hdr = new MediaPacketHeader(MediaPacketKind.VideoH264, MediaPacketHeader.PackVideoFlags(true, false, false, true, 0), 1280, 720, 999_000L);
+        hdr.WriteTo(logical);
+        for (var i = 0; i < 3000; i++) logical[MediaPacketHeader.Size + i] = (byte)(i & 0xFF);
+
+        const int maxChunk = 1360;
+        var fragCount = (logical.Length + maxChunk - 1) / maxChunk;
+        for (var fi = 0; fi < fragCount; fi++)
+        {
+            var off = fi * maxChunk;
+            var chunk = Math.Min(maxChunk, logical.Length - off);
+            var pkt = new byte[14 + chunk];
+            pkt[0] = (byte)'P';
+            pkt[1] = (byte)'U';
+            System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(pkt.AsSpan(2, 8), token);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(pkt.AsSpan(10, 2), 42);
+            pkt[12] = (byte)fi;
+            pkt[13] = (byte)fragCount;
+            Buffer.BlockCopy(logical, off, pkt, 14, chunk);
+            await udp.SendAsync(pkt, ep, cts.Token);
+        }
+
+        await gotPacket.Task.WaitAsync(cts.Token);
+        Assert.Equal(MediaPacketKind.VideoH264, receivedHdr.Kind);
+        Assert.Equal(1280, receivedHdr.Param1);
+        Assert.Equal(720, receivedHdr.Param2);
+        Assert.Equal(999_000L, receivedHdr.TimestampUs);
+        Assert.NotNull(receivedPayload);
+        Assert.Equal(3000, receivedPayload!.Length);
+        Assert.Equal((byte)0xAB, receivedPayload[0xAB]);
+        Assert.Equal("udp", hub.DirectLane);
+
+        await transport.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task DirectTransport_RawTcpUsbAuthAndPacketIngestWorks()
+    {
+        var hub = new PhoneMediaHub(Microsoft.Extensions.Logging.Abstractions.NullLogger<PhoneMediaHub>.Instance);
+        using var transport = new PhoneMediaDirectTransport(hub, Microsoft.Extensions.Logging.Abstractions.NullLogger<PhoneMediaDirectTransport>.Instance);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await transport.StartAsync(cts.Token);
+
+        var tokField = typeof(PhoneMediaHub).GetField("_directSessionToken", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        const long token = 0x7766554433221100L;
+        tokField.SetValue(hub, token);
+
+        var gotPacket = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        hub.VideoPacketReceived += (_, mem) => gotPacket.TrySetResult(mem.ToArray());
+
+        using var tcp = new System.Net.Sockets.TcpClient();
+        await tcp.ConnectAsync(System.Net.IPAddress.Loopback, transport.RawTcpPort, cts.Token);
+        using var stream = tcp.GetStream();
+
+        var preamble = new byte[10];
+        preamble[0] = (byte)'P';
+        preamble[1] = (byte)'T';
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(preamble.AsSpan(2, 8), token);
+        await stream.WriteAsync(preamble, cts.Token);
+
+        var frameLen = MediaPacketHeader.Size + 512;
+        var buf = new byte[4 + frameLen];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(buf.AsSpan(0, 4), frameLen);
+        var hdr = new MediaPacketHeader(MediaPacketKind.VideoH264, MediaPacketHeader.PackVideoFlags(true, false, true, false, 90), 1920, 1080, 123_456L);
+        hdr.WriteTo(buf.AsSpan(4, MediaPacketHeader.Size));
+        for (var i = 0; i < 512; i++) buf[4 + MediaPacketHeader.Size + i] = (byte)(i ^ 0x5A);
+        await stream.WriteAsync(buf, cts.Token);
+        await stream.FlushAsync(cts.Token);
+
+        var payload = await gotPacket.Task.WaitAsync(cts.Token);
+        Assert.Equal(512, payload.Length);
+        Assert.Equal((byte)(10 ^ 0x5A), payload[10]);
+        Assert.Equal("raw-tcp", hub.DirectLane);
+
+        await transport.StopAsync(CancellationToken.None);
+    }
 }
 #endif

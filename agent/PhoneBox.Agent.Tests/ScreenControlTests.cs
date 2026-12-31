@@ -85,6 +85,13 @@ public sealed class ScreenControlTests : IDisposable
     }
 
     [Fact]
+    public void MiddleClickDispatchesToMouseMiddleClick()
+    {
+        TrackpadHandler.Execute(new TrackpadPayload("middleClick", null, 0, 0, 0));
+        Assert.Equal([new KeySender.MouseCall("middleClick", 0, 0, 0)], _calls);
+    }
+
+    [Fact]
     public void ADisplayThatIsGoneIsReadOnTheWholeDesktopLikeItsPicture()
     {
         DisplayLayout.Show(null, 3, DisplayLayout.Area(0));

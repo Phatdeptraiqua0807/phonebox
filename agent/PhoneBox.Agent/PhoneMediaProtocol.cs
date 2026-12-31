@@ -104,10 +104,12 @@ public static class MediaQualityProfile
     public static VideoProfile Resolve(string? mode, bool isUsb, int requestedWidth = 0, int requestedHeight = 0)
     {
         var m = (mode ?? "auto").Trim().ToLowerInvariant();
-        if (m == "1080p")
-            return new VideoProfile(1920, 1080, 30, isUsb ? 7_000_000 : 4_500_000, "1080p30");
-        if (m == "720p")
-            return new VideoProfile(1280, 720, 30, isUsb ? 4_500_000 : 3_000_000, "720p30");
+        if (m == "fast")
+            return new VideoProfile(1280, 720, 30, isUsb ? 3_500_000 : 2_200_000, "fast");
+        if (m is "stable" or "720p")
+            return new VideoProfile(1280, 720, 30, isUsb ? 4_500_000 : 3_000_000, m == "stable" ? "stable" : "720p30");
+        if (m is "quality" or "1080p")
+            return new VideoProfile(1920, 1080, 30, isUsb ? 7_000_000 : 4_500_000, m == "quality" ? "quality" : "1080p30");
 
         // Auto: 1080p30 on USB cable, 720p30 on Wi-Fi for minimal latency and rock-solid smoothness.
         if (isUsb)
@@ -134,4 +136,6 @@ public sealed record MediaDemandPayload(
     int MicBitrate,
     bool Viewfinder,
     bool RequestKeyFrame,
-    long Seq);
+    long Seq,
+    bool Mirror = true,
+    string Quality = "auto");

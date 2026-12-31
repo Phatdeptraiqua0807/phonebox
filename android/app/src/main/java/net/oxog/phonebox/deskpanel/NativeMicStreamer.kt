@@ -9,6 +9,7 @@ import android.media.MediaRecorder
 import android.os.Build
 import android.os.Process
 import android.util.Log
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Low-latency native Android microphone streamer (~100–150 ms startup):
@@ -27,23 +28,31 @@ internal class NativeMicStreamer(
     }
 
     private val gate = Any()
+    private val sessionGen = AtomicLong(0L)
     @Volatile private var running = false
     @Volatile private var activeSource = "mic-camcorder"
     @Volatile private var activeBitrate = 64_000
+    @Volatile private var activeRecorder: AudioRecord? = null
     private var thread: Thread? = null
 
     val isRunning: Boolean get() = running
+
+    private fun isSessionActive(gen: Long): Boolean = running && sessionGen.get() == gen
 
     fun start(source: String, bitrate: Int) {
         synchronized(gate) {
             val wantSrc = source.ifBlank { "mic-camcorder" }
             val wantBr = bitrate.coerceIn(24_000, 128_000)
             if (running && activeSource == wantSrc && kotlin.math.abs(activeBitrate - wantBr) < 16_000) return
-            stopLocked()
+            val oldThread = stopLocked()
+            if (oldThread != null && oldThread !== Thread.currentThread()) {
+                try { oldThread.join(500) } catch (_: InterruptedException) {}
+            }
+            val gen = sessionGen.incrementAndGet()
             activeSource = wantSrc
             activeBitrate = wantBr
             running = true
-            thread = Thread({ runLoop(wantSrc, wantBr) }, "phone-native-mic").apply {
+            thread = Thread({ runLoop(gen, wantSrc, wantBr) }, "phone-native-mic-$gen").apply {
                 isDaemon = true
                 start()
             }
@@ -54,11 +63,16 @@ internal class NativeMicStreamer(
         synchronized(gate) { stopLocked() }
     }
 
-    private fun stopLocked() {
+    private fun stopLocked(): Thread? {
         running = false
+        sessionGen.incrementAndGet()
+        val rec = activeRecorder
+        activeRecorder = null
+        try { rec?.stop() } catch (_: Exception) {}
         val t = thread
         thread = null
         t?.interrupt()
+        return t
     }
 
     private fun mapAudioSource(src: String): Int = when (src) {
@@ -71,11 +85,12 @@ internal class NativeMicStreamer(
     }
 
     @SuppressLint("MissingPermission")
-    private fun runLoop(sourceName: String, bitrate: Int) {
+    private fun runLoop(gen: Long, sourceName: String, bitrate: Int) {
         try { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) } catch (_: Exception) {}
         var recorder: AudioRecord? = null
         var opus: MediaCodec? = null
         try {
+            if (!isSessionActive(gen)) return
             val minBuf = AudioRecord.getMinBufferSize(
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
@@ -108,9 +123,11 @@ internal class NativeMicStreamer(
                 Log.e(TAG, "AudioRecord could not initialize")
                 return
             }
+            if (!isSessionActive(gen)) return
+            activeRecorder = recorder
 
             opus = tryCreateOpusEncoder(bitrate)
-            Log.i(TAG, "Mic started: source=$sourceName codec=${if (opus != null) "opus@${bitrate / 1000}k" else "pcm16-mono"}")
+            Log.i(TAG, "Mic started: gen=$gen source=$sourceName codec=${if (opus != null) "opus@${bitrate / 1000}k" else "pcm16-mono"}")
             recorder.startRecording()
 
             val pcm = ByteArray(FRAME_BYTES)
@@ -118,17 +135,17 @@ internal class NativeMicStreamer(
             val info = MediaCodec.BufferInfo()
             var ptsUs = 0L
 
-            while (running) {
+            while (isSessionActive(gen)) {
                 var filled = 0
-                while (filled < FRAME_BYTES && running) {
+                while (filled < FRAME_BYTES && isSessionActive(gen)) {
                     val n = recorder.read(pcm, filled, FRAME_BYTES - filled)
                     if (n <= 0) {
-                        if (n < 0) Log.w(TAG, "AudioRecord read error=$n")
+                        if (n < 0 && isSessionActive(gen)) Log.w(TAG, "AudioRecord read error=$n")
                         break
                     }
                     filled += n
                 }
-                if (!running || filled < FRAME_BYTES) break
+                if (!isSessionActive(gen) || filled < FRAME_BYTES) break
 
                 val nowUs = System.nanoTime() / 1000L
                 val enc = opus
@@ -154,7 +171,7 @@ internal class NativeMicStreamer(
                                 outBuf.limit(info.offset + info.size)
                                 if (opusOutBuf.size < info.size) opusOutBuf = ByteArray(info.size)
                                 outBuf.get(opusOutBuf, 0, info.size)
-                                if (!isOpusHeaderBlob(opusOutBuf, info.size)) {
+                                if (!isOpusHeaderBlob(opusOutBuf, info.size) && isSessionActive(gen)) {
                                     socket.sendMediaPacket(
                                         PhoneMediaSocket.KIND_AUDIO_OPUS,
                                         0,
@@ -175,20 +192,23 @@ internal class NativeMicStreamer(
                         try { enc.stop() } catch (_: Exception) {}
                         try { enc.release() } catch (_: Exception) {}
                         opus = null
-                        socket.sendMediaPacket(PhoneMediaSocket.KIND_AUDIO_PCM, 0, SAMPLE_RATE / 100, FRAME_SAMPLES, nowUs, pcm, 0, FRAME_BYTES)
+                        if (isSessionActive(gen)) {
+                            socket.sendMediaPacket(PhoneMediaSocket.KIND_AUDIO_PCM, 0, SAMPLE_RATE / 100, FRAME_SAMPLES, nowUs, pcm, 0, FRAME_BYTES)
+                        }
                     }
-                } else {
+                } else if (isSessionActive(gen)) {
                     socket.sendMediaPacket(PhoneMediaSocket.KIND_AUDIO_PCM, 0, SAMPLE_RATE / 100, FRAME_SAMPLES, nowUs, pcm, 0, FRAME_BYTES)
                 }
             }
         } catch (e: Exception) {
-            if (running) Log.w(TAG, "Mic loop ended: ${e.message}")
+            if (isSessionActive(gen)) Log.w(TAG, "Mic loop ended: ${e.message}")
         } finally {
+            if (activeRecorder === recorder) activeRecorder = null
             try { recorder?.stop() } catch (_: Exception) {}
             try { recorder?.release() } catch (_: Exception) {}
             try { opus?.stop() } catch (_: Exception) {}
             try { opus?.release() } catch (_: Exception) {}
-            Log.i(TAG, "Mic stopped (hardware released)")
+            Log.i(TAG, "Mic stopped (gen=$gen, hardware released)")
         }
     }
 

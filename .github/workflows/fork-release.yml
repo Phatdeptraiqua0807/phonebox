@@ -1,0 +1,221 @@
+name: Build & Release (Windows + Android)
+
+# Personal CI/CD release workflow for building PhoneBox completely on GitHub Actions
+# (zero local SDKs/JDK/Gradle needed on PC).
+#
+# How to trigger:
+#   1. GitHub -> Actions -> "Build & Release (Windows + Android)" -> Run workflow
+#   2. Or push a tag matching v* (e.g. git tag v0.13.5-custom && git push fork v0.13.5-custom)
+#
+# Optional APK signing secrets (keeps your existing phone install upgradable without uninstalling):
+#   - PHONEBOX_KEYSTORE_BASE64  (base64 of tools/apk-repack/phonebox-fluent.keystore)
+#   - PHONEBOX_STORE_PASSWORD   (phonebox-local-fluent-key)
+#   - PHONEBOX_KEY_ALIAS        (phonebox-fluent)
+#   - PHONEBOX_KEY_PASSWORD     (phonebox-local-fluent-key)
+# Without these secrets, Gradle automatically falls back to debug signing so the workflow still succeeds.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (leave blank to auto-generate v<version>-<date>-<sha>)
+        required: false
+        default: ""
+      draft:
+        description: Create as draft release
+        type: boolean
+        default: false
+      run_tests:
+        description: Run PC Agent unit tests before publishing
+        type: boolean
+        default: true
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fork-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: tag
+        name: Resolve release tag & version
+        run: |
+          ver=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' agent/PhoneBox.Agent/PhoneBox.Agent.csproj | head -n1)
+          if [ -z "$ver" ]; then ver="0.0.0"; fi
+
+          if [ "${{ github.event_name }}" = "push" ]; then
+            tag="${GITHUB_REF_NAME}"
+          elif [ -n "${{ inputs.tag }}" ]; then
+            tag="${{ inputs.tag }}"
+          else
+            short_sha=$(git rev-parse --short HEAD)
+            stamp=$(date -u +%Y%m%d-%H%M)
+            tag="v${ver}-${stamp}-${short_sha}"
+          fi
+
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag: ${tag} (app version ${ver})"
+
+  windows-agent:
+    needs: meta
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-win-${{ hashFiles('agent/**/*.csproj') }}
+          restore-keys: nuget-win-
+
+      - name: Run Agent unit tests
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_tests }}
+        run: dotnet test agent/PhoneBox.Agent.Tests/PhoneBox.Agent.Tests.csproj -f net10.0-windows10.0.19041.0 --nologo --verbosity minimal
+
+      - name: Publish PhoneBoxAgent (self-contained win-x64)
+        run: >
+          dotnet publish agent/PhoneBox.Agent/PhoneBox.Agent.csproj
+          -c Release
+          -f net10.0-windows10.0.19041.0
+          -r win-x64
+          --self-contained true
+          -p:PublishSingleFile=true
+          -o out/agent
+          --nologo
+
+      - name: Build PhoneBox.VirtualCam (win-x64)
+        run: >
+          dotnet build agent/PhoneBox.VirtualCam/PhoneBox.VirtualCam.csproj
+          -c Release
+          -r win-x64
+          -o out/agent/virtualcam
+          --nologo
+
+      - name: Package Windows release zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $zip = "dist/PhoneBoxAgent-${{ needs.meta.outputs.tag }}-win-x64.zip"
+          Compress-Archive -Path "out/agent/*" -DestinationPath $zip -Force
+          Get-Item $zip | Select-Object Name, @{N='SizeMB';E={[math]::Round($_.Length/1MB,2)}}
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/*.zip
+          if-no-files-found: error
+
+  android-apk:
+    needs: meta
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle.properties', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Prepare optional signing keystore
+        id: sign
+        env:
+          KEYSTORE_B64: ${{ secrets.PHONEBOX_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "Using repository release keystore for APK signing."
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::PHONEBOX_KEYSTORE_BASE64 secret not set; building APK with debug signing fallback."
+          fi
+
+      - name: Build Android Release APK
+        working-directory: android
+        env:
+          PHONEBOX_STORE_FILE: ${{ steps.sign.outputs.signed == 'true' && format('{0}/release.keystore', runner.temp) || '' }}
+          PHONEBOX_STORE_PASSWORD: ${{ secrets.PHONEBOX_STORE_PASSWORD }}
+          PHONEBOX_KEY_ALIAS: ${{ secrets.PHONEBOX_KEY_ALIAS }}
+          PHONEBOX_KEY_PASSWORD: ${{ secrets.PHONEBOX_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleGithubRelease --no-daemon --console=plain
+          mkdir -p ../dist
+          cp app/build/outputs/apk/github/release/app-github-release.apk "../dist/PhoneBox-${{ needs.meta.outputs.tag }}.apk"
+          ls -lh ../dist/
+
+      - name: Clean up keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: dist/*.apk
+          if-no-files-found: error
+
+  publish-release:
+    needs: [meta, windows-agent, android-apk]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: release-*
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        working-directory: dist
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          IS_DRAFT: ${{ github.event_name == 'workflow_dispatch' && inputs.draft }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            draft_flag=""
+            if [ "$IS_DRAFT" = "true" ]; then draft_flag="--draft"; fi
+            gh release create "$TAG" dist/* \
+              --title "PhoneBox ${TAG}" \
+              --generate-notes \
+              $draft_flag
+          fi

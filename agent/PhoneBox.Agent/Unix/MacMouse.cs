@@ -12,8 +12,8 @@ internal static class MacMouse
     private const string CoreFoundation = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
     private const string ApplicationServices = "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices";
 
-    private const uint LeftDown = 1, LeftUp = 2, RightDown = 3, RightUp = 4, Moved = 5, LeftDragged = 6;
-    private const uint ButtonLeft = 0, ButtonRight = 1;
+    private const uint LeftDown = 1, LeftUp = 2, RightDown = 3, RightUp = 4, Moved = 5, LeftDragged = 6, OtherDown = 25, OtherUp = 26;
+    private const uint ButtonLeft = 0, ButtonRight = 1, ButtonCenter = 2;
     private const uint FieldClickState = 1, FieldDeltaX = 4, FieldDeltaY = 5;
     private const uint HidTap = 0;
     private const uint UnitPixel = 0;
@@ -85,6 +85,17 @@ internal static class MacMouse
             var (x, y) = Location();
             foreach (var type in new[] { RightDown, RightUp })
                 Post(CGEventCreateMouseEvent(0, type, new CGPoint { X = x, Y = y }, ButtonRight), e => CGEventSetIntegerValueField(e, FieldClickState, 1));
+        }
+    }
+
+    public static void MiddleClick()
+    {
+        lock (Gate)
+        {
+            Require();
+            var (x, y) = Location();
+            foreach (var type in new[] { OtherDown, OtherUp })
+                Post(CGEventCreateMouseEvent(0, type, new CGPoint { X = x, Y = y }, ButtonCenter), e => CGEventSetIntegerValueField(e, FieldClickState, 1));
         }
     }
 

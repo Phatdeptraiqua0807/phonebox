@@ -174,7 +174,7 @@ public static class KeySender
     internal static WinKeyEvent MakeKeyEvent(byte vk, bool up, bool forceExtended, bool scanCodes, Func<byte, uint> scanOf)
     {
         var sc = scanOf(vk);
-        if (scanCodes && vk == 0x2C) sc = 0xE037; // Print Screen: Windows maps it to the 0x54 of Alt+PrintScreen (SysRq); the key itself is E0 37
+        if (vk == 0x2C) sc = 0xE037; // Print Screen: Windows maps it to the 0x54 of Alt+PrintScreen (SysRq); the key itself is E0 37
         // a key the keyboard layout has no physical key for maps to scan code 0, which as a scan-code event is no key at all:
         // that one stays a virtual-key event
         if ((sc & 0xFF) == 0) scanCodes = false;
@@ -292,6 +292,8 @@ public static class KeySender
     private const uint MOUSEEVENTF_LEFTUP = 0x0004;
     private const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
     private const uint MOUSEEVENTF_RIGHTUP = 0x0010;
+    private const uint MOUSEEVENTF_MIDDLEDOWN = 0x0020;
+    private const uint MOUSEEVENTF_MIDDLEUP = 0x0040;
     private const uint MOUSEEVENTF_WHEEL = 0x0800;
     private const uint MOUSEEVENTF_HWHEEL = 0x01000;
 
@@ -319,6 +321,13 @@ public static class KeySender
     {
         if (TestMouseSink is not null) { TestMouseSink(new MouseCall("rightClick", 0, 0, 0)); return; }
         INPUT[] inputs = [MouseInput(0, 0, 0, MOUSEEVENTF_RIGHTDOWN), MouseInput(0, 0, 0, MOUSEEVENTF_RIGHTUP)];
+        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+    }
+
+    public static void MouseMiddleClick()
+    {
+        if (TestMouseSink is not null) { TestMouseSink(new MouseCall("middleClick", 0, 0, 0)); return; }
+        INPUT[] inputs = [MouseInput(0, 0, 0, MOUSEEVENTF_MIDDLEDOWN), MouseInput(0, 0, 0, MOUSEEVENTF_MIDDLEUP)];
         SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
     }
 
@@ -725,6 +734,13 @@ public static class KeySender
         if (TestMouseSink is not null) { TestMouseSink(new MouseCall("rightClick", 0, 0, 0)); return; }
         if (OperatingSystem.IsMacOS()) { MacMouse.RightClick(); return; }
         UnixAction("click", "3");
+    }
+
+    public static void MouseMiddleClick()
+    {
+        if (TestMouseSink is not null) { TestMouseSink(new MouseCall("middleClick", 0, 0, 0)); return; }
+        if (OperatingSystem.IsMacOS()) { MacMouse.MiddleClick(); return; }
+        UnixAction("click", "2");
     }
 
     private static int _unixVScrollAcc;

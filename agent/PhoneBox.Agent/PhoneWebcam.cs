@@ -43,6 +43,7 @@ public sealed class PhoneWebcam : BackgroundService
     private volatile bool _suppressedByUser;
     private volatile string _facing = "front";
     private volatile bool _viewfinder = true;
+    private volatile bool _mirror = true;
     private volatile string _state = "off";
     private volatile string? _error;
     private volatile bool _virtualCam;
@@ -63,7 +64,7 @@ public sealed class PhoneWebcam : BackgroundService
     private long _lastPreviewPollAt;
     private long _lastKeyFrameReqAt;
     private readonly Channel<(MediaPacketHeader Hdr, byte[] Buf, int Len)> _videoQueue =
-        Channel.CreateBounded<(MediaPacketHeader, byte[], int)>(new BoundedChannelOptions(8)
+        Channel.CreateBounded<(MediaPacketHeader, byte[], int)>(new BoundedChannelOptions(2)
         {
             SingleReader = true,
             SingleWriter = false,
@@ -116,6 +117,8 @@ public sealed class PhoneWebcam : BackgroundService
         _facing = cfg.Get().PhoneWebcam.Facing == "back" ? "back" : "front";
         _rotationOverride = cfg.Get().PhoneWebcam.RotationOverride;
         _mirrorOverride = cfg.Get().PhoneWebcam.MirrorOverride;
+        _mirror = _mirrorOverride ?? true;
+        _mediaHub.DecodeMsProvider = () => Interlocked.Read(ref _lastDecodeUs) / 1000.0;
         _mediaHub.VideoPacketReceived += OnNativeVideoPacket;
     }
 
@@ -172,6 +175,7 @@ public sealed class PhoneWebcam : BackgroundService
             viewfinder = _viewfinder,
             quality = cfgCam.Quality,
             route = _mediaHub.ActiveRoute,
+            directLane = _mediaHub.DirectLane,
             transport = _transportMode,
             width = _streamWidth,
             height = _streamHeight,
@@ -186,7 +190,7 @@ public sealed class PhoneWebcam : BackgroundService
             win11Active,
             win11Error = win11Err,
             rotation = _activeRotationCw,
-            mirrored = _facing == "front",
+            mirrored = _mirror,
             hasFrame,
             frameSeq = seq,
             error = _error,
@@ -260,10 +264,18 @@ public sealed class PhoneWebcam : BackgroundService
         return Snapshot();
     }
 
+    public object SetMirror(bool? on = null)
+    {
+        _mirror = on ?? !_mirror;
+        if (Enabled) PushDemandNow(forceKeyFrame: false);
+        StateSignal.Poke();
+        return Snapshot();
+    }
+
     public object SetQuality(string? quality)
     {
         var norm = (quality ?? "auto").Trim().ToLowerInvariant();
-        if (norm is not ("auto" or "720p" or "1080p")) norm = "auto";
+        if (norm is not ("auto" or "720p" or "1080p" or "fast" or "stable" or "quality")) norm = "auto";
         _cfg.SetPhoneWebcamQuality(norm);
         if (Enabled) PushDemandNow(forceKeyFrame: true);
         StateSignal.Poke();
@@ -362,7 +374,8 @@ public sealed class PhoneWebcam : BackgroundService
             viewfinder: _viewfinder,
             requestedWidth: reqW,
             requestedHeight: reqH,
-            forceKeyFrame: forceKeyFrame);
+            forceKeyFrame: forceKeyFrame,
+            mirror: _mirror);
     }
 
     private void SignalWake()
@@ -395,21 +408,28 @@ public sealed class PhoneWebcam : BackgroundService
         payload.Span.CopyTo(rented.AsSpan(0, len));
         if (!_videoQueue.Writer.TryWrite((hdr, rented, len)))
         {
-            // Decode queue full: drop older non-config frames to keep live latency near zero.
+            // Decode queue full (max 2 frames): drop older non-config frames to keep live latency near 0-1 frame.
             var dropped = false;
+            (MediaPacketHeader Hdr, byte[] Buf, int Len)? savedConfig = null;
             while (_videoQueue.Reader.TryRead(out var stale))
             {
                 if (stale.Hdr.IsCodecConfig)
                 {
-                    // Re-keep config by decoding immediately isn't safe off-thread; just return buffer and request IDR+SPS.
+                    if (savedConfig is { } prevCfg) ArrayPool<byte>.Shared.Return(prevCfg.Buf);
+                    savedConfig = stale;
                 }
-                ArrayPool<byte>.Shared.Return(stale.Buf);
-                dropped = true;
+                else
+                {
+                    ArrayPool<byte>.Shared.Return(stale.Buf);
+                    dropped = true;
+                }
             }
+            if (savedConfig is { } cfgItem && !_videoQueue.Writer.TryWrite(cfgItem))
+                ArrayPool<byte>.Shared.Return(cfgItem.Buf);
             if (!_videoQueue.Writer.TryWrite((hdr, rented, len)))
                 ArrayPool<byte>.Shared.Return(rented);
             if (dropped && !hdr.IsKeyFrame && !hdr.IsCodecConfig)
-                RequestKeyFrameThrottled(500);
+                RequestKeyFrameThrottled(450);
         }
 #endif
     }
@@ -450,7 +470,7 @@ public sealed class PhoneWebcam : BackgroundService
         {
             lock (_decodeGate)
             {
-                _decoder ??= new MfH264Decoder(enableHardwareAcceleration: false);
+                _decoder ??= new MfH264Decoder(enableHardwareAcceleration: true);
                 var targetProfile = MediaQualityProfile.Resolve(_cfg.Get().PhoneWebcam.Quality, _mediaHub.IsUsb);
                 // Always feed the actual encoded H.264 dimensions to the decoder so rotating the phone to portrait
                 // (90°/270°) never resets the Media Foundation MFT or stretches portrait frames across a 16:9 pin.

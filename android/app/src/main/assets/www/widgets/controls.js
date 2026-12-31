@@ -1722,7 +1722,7 @@ W.trackpad = {
     // vibration would suggest something happened. An agent from before it said so sends no `gestures`: then only a Mac.
     const strength = o.haptics === 'off' ? 0 : ({ light: 0.6, strong: 1.8 }[o.haptics] ?? 1);
     const scrollTicks = o.scrollHaptics === true;
-    const patterns = { click: '0,14', rightClick: '0,14,70,14', drag: '0,30', swipe: '0,20,45,20', spread: '0,45', pinch: '0,45', scroll: '0,8' };
+    const patterns = { click: '0,14', rightClick: '0,14,70,14', middleClick: '0,12,50,12,50,12', drag: '0,30', swipe: '0,20,45,20', spread: '0,45', pinch: '0,45', scroll: '0,8' };
     const feel = (kind) => {
       if (!strength || (kind === 'scroll' && !scrollTicks) || !patterns[kind]) return;
       if ((kind === 'swipe' || kind === 'spread' || kind === 'pinch') && !(D.state?.gestures ?? D.state?.os === 'macos')) return;
@@ -1910,7 +1910,7 @@ W.trackpad = {
     }
 
     const activePointers = new Map();
-    let maxActivePointers = 0, moved = false, tapFired = false, sequenceCancelled = false;
+    let maxActivePointers = 0, moved = false, movedMulti = false, tapFired = false, sequenceCancelled = false;
     let isDragging = false, holdTimer = null;
     let pendingTapTimer = null, lastTapUpTime = 0;
     function flushPendingTap() {
@@ -2023,6 +2023,7 @@ W.trackpad = {
       if (!isBar) rebase();
       if (!isBar && activePointers.size === 1) {
         moved = false;
+        movedMulti = false;
         tapFired = false;
         if (doubleTapDrag) {
           if (pendingTapTimer) {
@@ -2071,10 +2072,12 @@ W.trackpad = {
         return;
       }
 
-      if (Math.hypot(e.clientX - pt.startX, e.clientY - pt.startY) > 6) {
+      const moveDist = Math.hypot(e.clientX - pt.startX, e.clientY - pt.startY);
+      if (moveDist > 6) {
         moved = true;
         if (!isDragging && holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
       }
+      if (moveDist > 18) movedMulti = true;
 
       // a finger's pointermove comes one at a time, so look at the fingers together once per frame, not between two of them
       if (gestureBase && !gestureFired && !gestureCheckScheduled) {
@@ -2212,8 +2215,8 @@ W.trackpad = {
           send({ type: 'click' });
           feel('click');
         }
-      } else if (!moved && !tapFired && e.type !== 'pointercancel') {
-        if (maxActivePointers === 1 && duration < 300) {
+      } else if (!tapFired && !gestureFired && e.type !== 'pointercancel') {
+        if (!moved && maxActivePointers === 1 && duration < 300) {
           if (doubleTapDrag) {
             lastTapUpTime = performance.now();
             pendingTapTimer = setTimeout(flushPendingTap, holdDuration);
@@ -2224,11 +2227,17 @@ W.trackpad = {
             feel('click');
             tapFired = true;
           }
-        } else if (maxActivePointers === 2 && duration < 400) {
+        } else if (!moved && maxActivePointers === 2 && duration < 400) {
           flushMove();
           flushScroll();
           send({ type: 'rightClick' });
           feel('rightClick');
+          tapFired = true;
+        } else if (!movedMulti && maxActivePointers === 3 && duration < 450) {
+          flushMove();
+          flushScroll();
+          send({ type: 'middleClick' });
+          feel('middleClick');
           tapFired = true;
         }
       }
@@ -2241,7 +2250,7 @@ W.trackpad = {
       }
       if (activePointers.size === 0) {
         const shouldCoast = !sequenceCancelled && e.type !== 'pointercancel' && !gestureFired && maxActivePointers === 2 && moved && !scrollByFingers;
-        maxActivePointers = 0; moved = false; tapFired = false; sequenceCancelled = false;
+        maxActivePointers = 0; moved = false; movedMulti = false; tapFired = false; sequenceCancelled = false;
         gestureFired = false; gestureBase = null; scrollSince = 0;
         if (scrollBarEl) scrollBarEl.classList.remove('is-scrolling');
         flushMove(); flushScroll();

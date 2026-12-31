@@ -693,6 +693,11 @@ class MainActivity : Activity(), SensorEventListener {
                 if (!destroyed && Build.VERSION.SDK_INT >= 23) requestPermissions(perms, PHONE_MEDIA_PERMISSION_REQUEST)
             }
         }
+        PhoneMediaController.onStatsChanged = { stats ->
+            runOnUiThread {
+                if (!destroyed) updateCamViewfinderHud(stats)
+            }
+        }
         // once per process, not per activity, on a thread of its own: this activity's executor may be shut down before it runs
         if (lastRunLogged.compareAndSet(false, true)) Thread({ logLastRun() }, "fd-last-run").apply { isDaemon = true }.start()
         // #1291: a main thread that stops answering puts where it (and the page's JavaBridge thread) is stuck in the log.
@@ -1604,6 +1609,7 @@ class MainActivity : Activity(), SensorEventListener {
         chatExecutor.shutdownNow()
         PhoneMediaMonitor.onChange = null
         PhoneMediaController.permissionRequester = null
+        PhoneMediaController.onStatsChanged = null
         hideNativeCamViewfinder()
         AppBadges.onChange = null
         standbyDestroyed = true
@@ -1849,7 +1855,53 @@ class MainActivity : Activity(), SensorEventListener {
     private var camVfContainer: FrameLayout? = null
     private var camVfTexture: android.view.TextureView? = null
     private var camVfBadge: TextView? = null
+    private var camVfMirrorBtn: TextView? = null
     private var camVfRadiusPx: Float = 24f
+
+    private fun qualityModeLabel(mode: String, isUsb: Boolean): String = when (mode.lowercase(Locale.ROOT)) {
+        "fast" -> "Nhanh"
+        "stable", "720p" -> "FPS ổn"
+        "quality", "1080p" -> "Chất lượng"
+        else -> if (isUsb) "Chất lượng" else "FPS ổn"
+    }
+
+    private fun nextQualityMode(current: String, isUsb: Boolean): String = when (current.lowercase(Locale.ROOT)) {
+        "fast" -> "stable"
+        "stable", "720p" -> "quality"
+        "quality", "1080p" -> "fast"
+        else -> if (isUsb) "fast" else "quality"
+    }
+
+    private fun updateCamViewfinderHud(stats: PhoneMediaController.LiveStats = PhoneMediaController.lastStats) {
+        val badge = camVfBadge
+        val isUsb = stats.route == "usb"
+        val isWireless = stats.route == "wifi" || stats.route == "wifi-adb"
+        val connLabel = when {
+            isUsb -> "Wire"
+            isWireless -> "Wireless"
+            else -> "Đang nối..."
+        }
+        val latLabel = if (stats.decodeMs > 0.05) "${Math.round(stats.decodeMs)}ms" else "--ms"
+        val fpsVal = if (stats.fps > 0) stats.fps else PhoneMediaController.lastDemand.fps
+        val modeLabel = qualityModeLabel(stats.quality, isUsb)
+        val line = "● $connLabel · $latLabel · ${fpsVal}fps · $modeLabel"
+        if (badge != null) {
+            val sp = android.text.SpannableString(line)
+            val dotColor = when {
+                isUsb -> 0xFF22C55E.toInt()
+                isWireless -> 0xFF38BDF8.toInt()
+                else -> 0xFFF59E0B.toInt()
+            }
+            sp.setSpan(android.text.style.ForegroundColorSpan(dotColor), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            badge.text = sp
+        }
+        camVfMirrorBtn?.let { btn ->
+            val d = resources.displayMetrics.density
+            val bg = btn.background as? android.graphics.drawable.GradientDrawable
+            bg?.setColor(if (stats.mirror) 0xCC2563EB.toInt() else 0xCC161B24.toInt())
+            bg?.setStroke(maxOf(1, (1.2f * d).toInt()), if (stats.mirror) 0xAA93C5FD.toInt() else 0x55FFFFFF)
+        }
+    }
 
     private fun showNativeCamViewfinder(left: Float, top: Float, width: Float, height: Float, radiusDp: Float) {
         val parent = web.parent as? ViewGroup ?: return
@@ -1882,26 +1934,37 @@ class MainActivity : Activity(), SensorEventListener {
             fl.addView(tv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
             camVfTexture = tv
 
-            // Crisp translucent top-left LIVE pill
+            // Single-line translucent HUD pill: Wire/Wireless · latency · fps · Nhanh/FPS ổn/Chất lượng (tap to cycle mode)
             val badge = TextView(this).apply {
-                text = "● LIVE"
+                text = "● Đang nối... · --ms · 30fps · FPS ổn"
                 setTextColor(0xFFFFFFFF.toInt())
-                textSize = 13f
+                textSize = 11.5f
                 setTypeface(null, android.graphics.Typeface.BOLD)
-                setPadding((12 * d).toInt(), (6 * d).toInt(), (12 * d).toInt(), (6 * d).toInt())
+                maxLines = 1
+                isSingleLine = true
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding((10 * d).toInt(), (5 * d).toInt(), (10 * d).toInt(), (5 * d).toInt())
                 background = android.graphics.drawable.GradientDrawable().apply {
                     setColor(0xB812161E.toInt())
                     setStroke(maxOf(1, (1 * d).toInt()), 0x44FFFFFF)
                     cornerRadius = 999f
                 }
+                setOnClickListener {
+                    it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                    val cur = PhoneMediaController.lastStats
+                    val isUsb = cur.route == "usb"
+                    val nextMode = nextQualityMode(cur.quality, isUsb)
+                    updateCamViewfinderHud(cur.copy(quality = nextMode))
+                    postMediaControl("/api/phone-webcam/quality?mode=$nextMode")
+                }
             }
             fl.addView(badge, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP or Gravity.START,
-            ).apply { leftMargin = (10 * d).toInt(); topMargin = (10 * d).toInt() })
+            ).apply { leftMargin = (8 * d).toInt(); rightMargin = (8 * d).toInt(); topMargin = (8 * d).toInt() })
             camVfBadge = badge
 
-            // Bottom-right large finger-friendly pill buttons: Flip, Hide preview (battery saver), Stop camera
+            // Bottom-right finger-friendly pill buttons: Flip camera, Mirror toggle (default ON), Hide preview, Stop camera
             val actions = android.widget.LinearLayout(this).apply {
                 orientation = android.widget.LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -1913,8 +1976,8 @@ class MainActivity : Activity(), SensorEventListener {
                 setTypeface(null, android.graphics.Typeface.BOLD)
                 gravity = Gravity.CENTER
                 minWidth = (minWidthDp * d).toInt()
-                minHeight = (44 * d).toInt()
-                setPadding((14 * d).toInt(), 0, (14 * d).toInt(), 0)
+                minHeight = (40 * d).toInt()
+                setPadding((11 * d).toInt(), 0, (11 * d).toInt(), 0)
                 background = android.graphics.drawable.GradientDrawable().apply {
                     setColor(bgColor)
                     setStroke(maxOf(1, (1.2f * d).toInt()), 0x55FFFFFF)
@@ -1925,10 +1988,16 @@ class MainActivity : Activity(), SensorEventListener {
                     onClick()
                 }
             }
-            val flipBtn = pillBtn("⇄", 0xCC161B24.toInt(), 50, 18f) {
+            val flipBtn = pillBtn("⇄", 0xCC161B24.toInt(), 44, 17f) {
                 postMediaControl("/api/phone-webcam/facing")
             }
-            val hideBtn = pillBtn("Ẩn", 0xCC161B24.toInt(), 56, 14f) {
+            val mirrorBtn = pillBtn("Gương", 0xCC2563EB.toInt(), 58, 13f) {
+                val next = !PhoneMediaController.lastStats.mirror
+                PhoneMediaController.setLocalMirror(next)
+                postMediaControl("/api/phone-webcam/mirror?on=$next")
+            }
+            camVfMirrorBtn = mirrorBtn
+            val hideBtn = pillBtn("Ẩn", 0xCC161B24.toInt(), 48, 13f) {
                 hideNativeCamViewfinder()
                 if (!destroyed && hasWeb) {
                     web.evaluateJavascript(
@@ -1938,7 +2007,7 @@ class MainActivity : Activity(), SensorEventListener {
                 }
                 postMediaControl("/api/phone-webcam/viewfinder?on=false")
             }
-            val stopBtn = pillBtn("✕ Tắt", 0xE6DC2626.toInt(), 74, 14f) {
+            val stopBtn = pillBtn("✕ Tắt", 0xE6DC2626.toInt(), 64, 13f) {
                 hideNativeCamViewfinder()
                 if (!destroyed && hasWeb) {
                     web.evaluateJavascript(
@@ -1948,20 +2017,24 @@ class MainActivity : Activity(), SensorEventListener {
                 }
                 postMediaControl("/api/phone-webcam/toggle?on=false")
             }
-            val gap = (8 * d).toInt()
+            val gap = (6 * d).toInt()
+            val btnH = (40 * d).toInt()
             actions.addView(flipBtn, android.widget.LinearLayout.LayoutParams(
-                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, (44 * d).toInt()
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, btnH
+            ).apply { marginEnd = gap })
+            actions.addView(mirrorBtn, android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, btnH
             ).apply { marginEnd = gap })
             actions.addView(hideBtn, android.widget.LinearLayout.LayoutParams(
-                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, (44 * d).toInt()
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, btnH
             ).apply { marginEnd = gap })
             actions.addView(stopBtn, android.widget.LinearLayout.LayoutParams(
-                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, (44 * d).toInt()
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, btnH
             ))
             fl.addView(actions, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM or Gravity.END,
-            ).apply { rightMargin = (10 * d).toInt(); bottomMargin = (10 * d).toInt() })
+            ).apply { rightMargin = (8 * d).toInt(); bottomMargin = (8 * d).toInt() })
 
             camVfContainer = fl
         }
@@ -1982,8 +2055,7 @@ class MainActivity : Activity(), SensorEventListener {
         container.bringToFront()
         container.invalidateOutline()
 
-        val dNow = PhoneMediaController.lastDemand
-        camVfBadge?.text = if (dNow.facing == "back") "● LIVE · Sau" else "● LIVE · Trước"
+        updateCamViewfinderHud()
         camVfTexture?.let { PhoneMediaController.attachViewfinder(it) }
     }
 
@@ -2002,8 +2074,15 @@ class MainActivity : Activity(), SensorEventListener {
                         if (!destroyed && hasWeb) {
                             try {
                                 val obj = JSONObject(body)
-                                val facing = obj.optString("facing", "front")
-                                camVfBadge?.text = if (facing == "back") "● LIVE · Sau" else "● LIVE · Trước"
+                                val cur = PhoneMediaController.lastStats
+                                updateCamViewfinderHud(cur.copy(
+                                    facing = obj.optString("facing", cur.facing),
+                                    quality = obj.optString("quality", cur.quality),
+                                    mirror = obj.optBoolean("mirrored", cur.mirror),
+                                    route = obj.optString("route", cur.route),
+                                    decodeMs = obj.optDouble("decodeMs", cur.decodeMs),
+                                    fps = obj.optInt("fps", cur.fps),
+                                ))
                             } catch (_: Exception) {}
                             web.evaluateJavascript(
                                 "window.onNativeCamSnapshot && window.onNativeCamSnapshot(${JSONObject.quote(body)})",
@@ -2104,7 +2183,7 @@ class MainActivity : Activity(), SensorEventListener {
         private fun phoneMediaOn() = BridgePrefs.phoneMediaEnabled(applicationContext)
 
         // moveto: a spot of the Camera widget's picture of the computer's screen (dx, dy from 0 to 1 across display delta)
-        private val validTrackpadTypes = setOf("move", "moveto", "click", "rightClick", "mousedown", "mouseup", "scroll", "hscroll", "fingerscroll") +
+        private val validTrackpadTypes = setOf("move", "moveto", "click", "rightClick", "middleClick", "mousedown", "mouseup", "scroll", "hscroll", "fingerscroll") +
             // multi-finger gestures: three or four fingers swiping, four or five spreading or pinching (the agent follows the Mac's settings)
             listOf("swipe3up", "swipe3down", "swipe3left", "swipe3right", "swipe4up", "swipe4down", "swipe4left", "swipe4right", "spread", "pinch")
 

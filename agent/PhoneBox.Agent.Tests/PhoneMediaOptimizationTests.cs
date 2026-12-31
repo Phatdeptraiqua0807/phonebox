@@ -149,6 +149,88 @@ public class PhoneMediaOptimizationTests
         Assert.True(last.Seq > seq1);
     }
 
+    [Fact]
+    public async Task PhoneMediaHub_NotifyPhysicalUsbState_PushesRouteHintAndTearsDownStaleUsb()
+    {
+        var hub = new PhoneMediaHub(NullLogger<PhoneMediaHub>.Instance);
+        var usbPresent = false;
+        hub.UsbHintProvider = () => usbPresent;
+        hub.DirectRawTcpPort = 8767;
+
+        // Inject an open fake Wi-Fi WebSocket and verify NotifyPhysicalUsbState(true) sends route-hint.
+        var wifiWs = new FakeMediaWebSocket();
+        SetActiveSocket(hub, wifiWs, "wifi");
+        usbPresent = true;
+        hub.NotifyPhysicalUsbState(true);
+        await wifiWs.WaitForSendAsync(TimeSpan.FromSeconds(2));
+        Assert.Contains("\"type\":\"route-hint\"", wifiWs.LastText);
+        Assert.Contains("\"usbReady\":true", wifiWs.LastText);
+
+        // Now simulate active USB socket, unplug cable -> NotifyPhysicalUsbState(false) clears route & aborts stale socket.
+        var usbWs = new FakeMediaWebSocket();
+        SetActiveSocket(hub, usbWs, "usb");
+        Assert.Equal("usb", hub.ActiveRoute);
+        usbPresent = false;
+        hub.NotifyPhysicalUsbState(false);
+        Assert.Equal("none", hub.ActiveRoute);
+        await usbWs.WaitForAbortAsync(TimeSpan.FromSeconds(2));
+        Assert.True(usbWs.Aborted);
+    }
+
+    private static void SetActiveSocket(PhoneMediaHub hub, System.Net.WebSockets.WebSocket ws, string route)
+    {
+        typeof(PhoneMediaHub).GetField("_activeSocket", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(hub, ws);
+        typeof(PhoneMediaHub).GetField("_activeRoute", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(hub, route);
+    }
+
+    private sealed class FakeMediaWebSocket : System.Net.WebSockets.WebSocket
+    {
+        private readonly TaskCompletionSource<bool> _sent = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<bool> _aborted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private System.Net.WebSockets.WebSocketState _state = System.Net.WebSockets.WebSocketState.Open;
+
+        public string LastText { get; private set; } = "";
+        public bool Aborted { get; private set; }
+        public override System.Net.WebSockets.WebSocketCloseStatus? CloseStatus => null;
+        public override string? CloseStatusDescription => null;
+        public override System.Net.WebSockets.WebSocketState State => _state;
+        public override string? SubProtocol => null;
+
+        public Task WaitForSendAsync(TimeSpan timeout) => _sent.Task.WaitAsync(timeout);
+        public Task WaitForAbortAsync(TimeSpan timeout) => _aborted.Task.WaitAsync(timeout);
+
+        public override void Abort()
+        {
+            Aborted = true;
+            _state = System.Net.WebSockets.WebSocketState.Aborted;
+            _aborted.TrySetResult(true);
+        }
+
+        public override Task CloseAsync(System.Net.WebSockets.WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken)
+        {
+            _state = System.Net.WebSockets.WebSocketState.Closed;
+            return Task.CompletedTask;
+        }
+
+        public override Task CloseOutputAsync(System.Net.WebSockets.WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken)
+            => CloseAsync(closeStatus, statusDescription, cancellationToken);
+
+        public override void Dispose() { }
+
+        public override Task<System.Net.WebSockets.WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken)
+            => Task.Delay(Timeout.Infinite, cancellationToken).ContinueWith<System.Net.WebSockets.WebSocketReceiveResult>(_ => throw new OperationCanceledException());
+
+        public override Task SendAsync(ArraySegment<byte> buffer, System.Net.WebSockets.WebSocketMessageType messageType, bool endOfMessage, CancellationToken cancellationToken)
+        {
+            if (messageType == System.Net.WebSockets.WebSocketMessageType.Text && buffer.Array is not null)
+            {
+                LastText = System.Text.Encoding.UTF8.GetString(buffer.Array, buffer.Offset, buffer.Count);
+                _sent.TrySetResult(true);
+            }
+            return Task.CompletedTask;
+        }
+    }
+
     private static void FillSine(byte[] stereoPcm)
     {
         for (var i = 0; i < stereoPcm.Length; i += 4)

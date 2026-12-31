@@ -157,10 +157,14 @@ builder.Services.AddSingleton<PhoneMediaHub>(sp =>
 {
     var hub = new PhoneMediaHub(sp.GetRequiredService<ILogger<PhoneMediaHub>>());
     var adbRev = sp.GetRequiredService<AdbReverse>();
-    // Physical USB serials do not contain ':' (Wi-Fi ADB serials are ip:port).
-    hub.UsbHintProvider = () => adbRev.DeviceList.Any(s => !s.Contains(':'));
+    // Use AgentConfig.IsNetworkSerial so both ip:port and mDNS Wireless ADB serials are excluded.
+    hub.UsbHintProvider = () => adbRev.HasPhysicalUsb;
+    adbRev.DirectMediaTcpPort = () => hub.DirectRawTcpPort;
+    adbRev.PhysicalUsbStateChanged += ready => hub.NotifyPhysicalUsbState(ready);
     return hub;
 });
+builder.Services.AddSingleton<PhoneMediaDirectTransport>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<PhoneMediaDirectTransport>());
 #if WINDOWS
 builder.Services.AddSingleton<Win11VirtualCamHost>();
 #endif
@@ -389,7 +393,10 @@ app.MapGet("/api/controls/running-apps/icon", (string? id, RunningAppsService ru
     return Results.File(png, "image/png");
 });
 app.MapPost("/api/controls/running-apps/focus", (string? id, RunningAppsService runningApps) =>
-    runningApps.Focus(id) ? Results.Ok(new { ok = true }) : Results.NotFound(new { ok = false }));
+{
+    var (ok, minimized) = runningApps.ToggleFocus(id);
+    return ok ? Results.Ok(new { ok = true, minimized }) : Results.NotFound(new { ok = false });
+});
 app.MapPost("/api/controls/running-apps/toggle-desktop", (RunningAppsService runningApps) =>
 {
     var (hidden, count) = runningApps.ToggleDesktopExceptRainmeter();
@@ -397,13 +404,7 @@ app.MapPost("/api/controls/running-apps/toggle-desktop", (RunningAppsService run
 });
 app.MapPost("/api/controls/running-apps/hotkey", (string? action) =>
 {
-    var spec = action?.ToLowerInvariant() switch
-    {
-        "start" => "win",
-        "search" => "alt+space",
-        "win-home" => "win+home",
-        _ => null,
-    };
+    var spec = RunningAppsService.HotkeySpec(action);
     if (spec is null) return Results.BadRequest(new { ok = false, error = "Unknown taskbar hotkey action" });
     try
     {
@@ -1054,6 +1055,7 @@ app.MapPost("/api/phone-webcam/toggle", (bool? on, string? facing, HttpContext c
 });
 app.MapPost("/api/phone-webcam/facing", (string? facing, PhoneWebcam cam) => Results.Json(cam.SetFacing(facing)));
 app.MapPost("/api/phone-webcam/viewfinder", (bool? on, PhoneWebcam cam) => Results.Json(cam.SetViewfinder(on)));
+app.MapPost("/api/phone-webcam/mirror", (bool? on, PhoneWebcam cam) => Results.Json(cam.SetMirror(on)));
 app.MapPost("/api/phone-webcam/quality", (string? mode, PhoneWebcam cam) => Results.Json(cam.SetQuality(mode)));
 app.MapGet("/api/media/status", (PhoneMediaHub hub, PhoneMic mic, PhoneWebcam cam) => Results.Json(new
 {

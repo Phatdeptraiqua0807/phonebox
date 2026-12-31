@@ -23,7 +23,9 @@ $Root = Split-Path -Parent $PSScriptRoot
 $ToolDir = Join-Path $Root 'tools\apk-repack'
 $DistDir = Join-Path $Root 'dist'
 $WwwDir = Join-Path $Root 'android\app\src\main\assets\www'
-$BaseApk = Join-Path $ToolDir 'PhoneBox-0.13.5-base.apk'
+$BuiltApk = Join-Path $Root 'android\app\build\outputs\apk\github\release\app-github-release.apk'
+$FallbackBaseApk = Join-Path $ToolDir 'PhoneBox-0.13.5-base.apk'
+$BaseApk = if (Test-Path $BuiltApk) { $BuiltApk } else { $FallbackBaseApk }
 $SignerJar = Join-Path $ToolDir 'uber-apk-signer.jar'
 $Keystore = Join-Path $ToolDir 'phonebox-fluent.keystore'
 $KeyAlias = 'phonebox-fluent'
@@ -32,6 +34,25 @@ $Package = 'net.oxog.phonebox.deskpanel'
 $OutApk = Join-Path $DistDir 'PhoneBox-fluent.apk'
 
 New-Item -ItemType Directory -Force $ToolDir, $DistDir | Out-Null
+
+function Find-Java {
+    $bundled = Join-Path $Root 'tools\jdk-17'
+    if (Test-Path $bundled) {
+        $j = Get-ChildItem $bundled -Directory -ErrorAction SilentlyContinue |
+            ForEach-Object { Join-Path $_.FullName 'bin\java.exe' } |
+            Where-Object { Test-Path $_ } | Select-Object -First 1
+        if ($j) { return $j }
+    }
+    $cmd = Get-Command java.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($cmd) { return $cmd.Source }
+    if ($env:JAVA_HOME) {
+        $jh = Join-Path $env:JAVA_HOME 'bin\java.exe'
+        if (Test-Path $jh) { return $jh }
+    }
+    return 'java'
+}
+
+$JavaBin = Find-Java
 
 function Find-Adb {
     $cmd = Get-Command adb.exe -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -114,7 +135,7 @@ $rp = Invoke-Native $py @((Join-Path $PSScriptRoot 'repack-apk.py'), '--base', $
 if ($rp.Code -ne 0) { throw "repack-apk.py failed with exit code $($rp.Code)" }
 
 Write-Host '==> Zipaligning and signing APK (v1/v2/v3)...' -ForegroundColor Cyan
-$sg = Invoke-Native 'java' @(
+$sg = Invoke-Native $JavaBin @(
     '-jar', $SignerJar,
     '--apks', $UnsignedApk,
     '--out', $WorkDir,
@@ -132,7 +153,7 @@ Copy-Item -LiteralPath $SignedApk.FullName -Destination $OutApk -Force
 Remove-Item $WorkDir -Recurse -Force -ErrorAction SilentlyContinue
 
 Write-Host '==> Verifying APK signature...' -ForegroundColor Cyan
-$vr = Invoke-Native 'java' @('-jar', $SignerJar, '--onlyVerify', '--apks', $OutApk)
+$vr = Invoke-Native $JavaBin @('-jar', $SignerJar, '--onlyVerify', '--apks', $OutApk)
 if ($vr.Code -ne 0) { throw "APK signature verification failed (exit $($vr.Code))" }
 
 Write-Host "    OK  Built signed APK: $OutApk ($([Math]::Round((Get-Item $OutApk).Length / 1MB, 2)) MB)" -ForegroundColor Green
@@ -156,21 +177,67 @@ if (-not $adb) {
 
 Write-Host '==> Installing APK on connected Android phone...' -ForegroundColor Cyan
 & $adb start-server | Out-Null
-$adbArgs = @()
-if ($Serial) { $adbArgs += @('-s', $Serial) }
 
-$devLines = & $adb devices
-$ready = @($devLines | Where-Object { $_ -match "^(\S+)`tdevice\s*$" } | ForEach-Object { ($_.Split("`t"))[0] })
-if ($Serial -and ($ready -notcontains $Serial)) {
-    throw "Device $Serial is not ready in 'adb devices'."
+function Get-ReadyAdbDevices([string]$AdbPath) {
+    $lines = & $AdbPath devices
+    return @($lines | Where-Object { $_ -match "^(\S+)`tdevice\s*$" } | ForEach-Object { ($_.Split("`t"))[0] })
 }
+
+$ready = Get-ReadyAdbDevices $adb
 if (-not $Serial -and $ready.Count -eq 0) {
-    Write-Warning "No authorized Android device connected over adb. Connect your phone and run this script again, or install $OutApk manually."
-    exit 0
+    # Auto-connect saved Wi-Fi ADB endpoints (e.g. persistent root port 5555)
+    $wifiFile = Join-Path $env:APPDATA 'PhoneBox\wifi-adb-phones.json'
+    if (Test-Path $wifiFile) {
+        try {
+            $saved = Get-Content $wifiFile -Raw | ConvertFrom-Json
+            foreach ($entry in @($saved)) {
+                if ($entry.endpoint) {
+                    $ep = [string]$entry.endpoint
+                    if ($ep -match '^([^:]+):\d+$' -and $ep -notmatch ':5555$') {
+                        $fixedEp = "$($Matches[1]):5555"
+                        Write-Host "    Auto-connecting fixed Wi-Fi ADB $fixedEp..." -ForegroundColor DarkCyan
+                        [void](Invoke-Native $adb @('connect', $fixedEp) -Quiet)
+                    }
+                    Write-Host "    Auto-connecting saved Wi-Fi ADB $ep..." -ForegroundColor DarkCyan
+                    [void](Invoke-Native $adb @('connect', $ep) -Quiet)
+                }
+            }
+        } catch {}
+    }
+    $ready = Get-ReadyAdbDevices $adb
+    if ($ready.Count -eq 0) {
+        $mdns = Invoke-Native $adb @('mdns', 'services') -Quiet
+        foreach ($line in $mdns.Output) {
+            if ($line -match '_adb-tls-connect\._tcp\.\s+(\S+:\d+)') {
+                Write-Host "    Auto-connecting mDNS Wi-Fi ADB $($Matches[1])..." -ForegroundColor DarkCyan
+                [void](Invoke-Native $adb @('connect', $Matches[1]) -Quiet)
+            }
+        }
+        $ready = Get-ReadyAdbDevices $adb
+    }
 }
-if (-not $Serial -and $ready.Count -gt 1) {
-    throw "Multiple devices connected ($($ready -join ', ')). Pass -Serial <id>."
+
+$targetSerial = $Serial
+if ($targetSerial -and ($ready -notcontains $targetSerial)) {
+    throw "Device $targetSerial is not ready in 'adb devices'."
 }
+if (-not $targetSerial) {
+    if ($ready.Count -eq 0) {
+        Write-Warning "No authorized Android device connected over adb. Connect your phone and run this script again, or install $OutApk manually."
+        exit 0
+    }
+    if ($ready.Count -eq 1) {
+        $targetSerial = $ready[0]
+    } else {
+        # Prefer USB first, then fixed root TCP :5555, then any other Wi-Fi endpoint
+        $usb = $ready | Where-Object { $_ -notmatch ':' -and $_ -notmatch '_adb-tls-' } | Select-Object -First 1
+        $tcp5555 = $ready | Where-Object { $_ -match ':5555$' } | Select-Object -First 1
+        $targetSerial = if ($usb) { $usb } elseif ($tcp5555) { $tcp5555 } else { $ready[0] }
+        Write-Host "    Multiple transports detected ($($ready -join ', ')) -> using $targetSerial" -ForegroundColor DarkCyan
+    }
+}
+
+$adbArgs = @('-s', $targetSerial)
 
 if ($FreshInstall) {
     Write-Host "    Removing previous $Package (signature switch)..." -ForegroundColor Yellow

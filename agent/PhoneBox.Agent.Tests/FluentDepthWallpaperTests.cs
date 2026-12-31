@@ -120,18 +120,49 @@ public sealed class FluentDepthWallpaperTests : IDisposable
     }
 
     [Fact]
-    public void TaskbarHotkeysParseForWindowsAndAltSpace()
+    public void TaskbarHotkeysParseForWindowsTaskbarSearchAndPrintScreen()
     {
-        var win = KeySender.Parse("win");
+        Assert.Equal("win", RunningAppsService.HotkeySpec("start"));
+        Assert.Equal("win+t", RunningAppsService.HotkeySpec("taskbar"));
+        Assert.Equal("alt+space", RunningAppsService.HotkeySpec("search"));
+        Assert.Equal("printscreen", RunningAppsService.HotkeySpec("printscreen"));
+        Assert.Null(RunningAppsService.HotkeySpec("unknown"));
+
+        var win = KeySender.Parse(RunningAppsService.HotkeySpec("start")!);
         Assert.Single(win);
         Assert.Equal(["win"], win[0]);
         Assert.Equal((byte)0x5B, KeySender.WinVk("win"));
 
-        var altSpace = KeySender.Parse("alt+space");
+        var taskbar = KeySender.Parse(RunningAppsService.HotkeySpec("taskbar")!);
+        Assert.Single(taskbar);
+        Assert.Equal(["win", "t"], taskbar[0]);
+        Assert.Equal((byte)0x54, KeySender.WinVk("t"));
+
+        var altSpace = KeySender.Parse(RunningAppsService.HotkeySpec("search")!);
         Assert.Single(altSpace);
         Assert.Equal(["alt", "space"], altSpace[0]);
         Assert.Equal((byte)0xA4, KeySender.WinVk("alt"));
         Assert.Equal((byte)0x20, KeySender.WinVk("space"));
+
+        var prtsc = KeySender.Parse(RunningAppsService.HotkeySpec("printscreen")!);
+        Assert.Single(prtsc);
+        Assert.Equal(["printscreen"], prtsc[0]);
+        Assert.Equal((byte)0x2C, KeySender.WinVk("printscreen"));
+    }
+
+    [Fact]
+    public void TaskbarClickMinimizesActiveNonMinimizedWindowAndRestoresOthers()
+    {
+        Assert.True(RunningAppsService.ShouldMinimizeOnTaskbarClick(
+            isMinimized: false, windowHandle: 100, foregroundHandle: 100, foregroundRootOwner: 100, sameForegroundProcess: false));
+        Assert.True(RunningAppsService.ShouldMinimizeOnTaskbarClick(
+            isMinimized: false, windowHandle: 100, foregroundHandle: 200, foregroundRootOwner: 100, sameForegroundProcess: false));
+        Assert.True(RunningAppsService.ShouldMinimizeOnTaskbarClick(
+            isMinimized: false, windowHandle: 100, foregroundHandle: 300, foregroundRootOwner: 300, sameForegroundProcess: true));
+        Assert.False(RunningAppsService.ShouldMinimizeOnTaskbarClick(
+            isMinimized: true, windowHandle: 100, foregroundHandle: 100, foregroundRootOwner: 100, sameForegroundProcess: true));
+        Assert.False(RunningAppsService.ShouldMinimizeOnTaskbarClick(
+            isMinimized: false, windowHandle: 100, foregroundHandle: 300, foregroundRootOwner: 300, sameForegroundProcess: false));
     }
 
     [Fact]

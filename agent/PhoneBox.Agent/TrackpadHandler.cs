@@ -138,6 +138,9 @@ public static class TrackpadHandler
             case "rightclick":
                 KeySender.MouseRightClick();
                 break;
+            case "middleclick":
+                KeySender.MouseMiddleClick();
+                break;
             case "scroll":
             {
                 var deltaVal = msg.Delta ?? msg.Dy;

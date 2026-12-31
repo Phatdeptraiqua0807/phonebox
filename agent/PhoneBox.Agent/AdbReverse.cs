@@ -58,7 +58,18 @@ public sealed partial class AdbReverse(ConfigStore cfg, ILogger<AdbReverse> log,
 
     /// <summary>Connected phones that do not have the PhoneBox app yet (installed from Settings, e.g. after winget / Scoop).</summary>
     public string[] MissingApp => _missingApp;
+    /// <summary>Optional loopback port for the zero-TLS USB Raw TCP media fast-path (<c>adb reverse tcp:8767</c>).</summary>
+    public Func<int>? DirectMediaTcpPort { get; set; }
+
+    /// <summary>Raised when a physical USB phone's reverse tunnels become ready (<c>true</c>) or when the last physical USB phone disconnects (<c>false</c>).</summary>
+    public event Action<bool>? PhysicalUsbStateChanged;
+
+    /// <summary>True when at least one physical USB phone (excluding Wireless ADB / mDNS serials) is currently attached.</summary>
+    public bool HasPhysicalUsb => _devices.Any(d => !AgentConfig.IsNetworkSerial(d));
+
+    private readonly HashSet<string> _physicalUsbReady = new(StringComparer.Ordinal);
     private const string Rule = "tcp:8765";
+    private const string DirectMediaRule = "tcp:8767";
     private string TargetRule => $"tcp:{usb?.Port ?? endpoint?.Port ?? 8765}";
     private readonly Dictionary<string, long> _keyTriedAt = []; // serial -> when its key was last asked for (Ensure only)
     private readonly HashSet<string> _oldApp = [];              // phones already told that their app is too old
@@ -710,6 +721,11 @@ public sealed partial class AdbReverse(ConfigStore cfg, ILogger<AdbReverse> log,
             // A newer agent may have taken the phone over. Never remove that agent's rule.
             if (!(remembered ?? HasOwnRule(await Adb(adb, ["-s", device, "reverse", "--list"], ct)))) return false;
             await Adb(adb, ["-s", device, "reverse", "--remove", Rule], ct);
+            if ((DirectMediaTcpPort?.Invoke() ?? 0) > 0)
+            {
+                try { await Adb(adb, ["-s", device, "reverse", "--remove", DirectMediaRule], ct); }
+                catch { }
+            }
             log.LogInformation("{Device}: adb reverse removed", device);
             return true;
         }
@@ -1458,6 +1474,15 @@ public sealed partial class AdbReverse(ConfigStore cfg, ILogger<AdbReverse> log,
             var keyed = usb is null || KeyAskedRecently(d, usb.HasKey(d) && !refreshKeys ? KeyRefreshMs : KeyRetryMs);
             if (ruled && keyed && !_missingApp.Contains(d))
             {
+                if (!AgentConfig.IsNetworkSerial(d) && !_physicalUsbReady.Contains(d))
+                {
+                    if (DirectMediaTcpPort?.Invoke() is > 0 and var cachedRawPort)
+                    {
+                        try { await Adb(adb, ["-s", d, "reverse", DirectMediaRule, $"tcp:{cachedRawPort}"], ct); }
+                        catch { }
+                    }
+                    MarkPhysicalUsbReady(d);
+                }
                 // A re-plug inside one live agent keeps the adb server's cached rules, so "rule missing" never
                 // fires; any phone this process has not lit yet gets woken once.
                 await LightIfNew(d, adb, "phone reconnected", ct);
@@ -1468,7 +1493,21 @@ public sealed partial class AdbReverse(ConfigStore cfg, ILogger<AdbReverse> log,
             _missingApp = installed ? _missingApp.Where(x => x != d).ToArray() : _missingApp.Union([d]).ToArray();
             if (!installed) { Report($"{d}: the PhoneBox app is not installed (Settings › General › Install the phone app)"); continue; }
             if (!keyed) await ReadKeyAsync(adb, d, ct);
-            if (ruled) { await LightIfNew(d, adb, "phone reconnected", ct); continue; }
+            if (ruled)
+            {
+                if (!AgentConfig.IsNetworkSerial(d) && DirectMediaTcpPort?.Invoke() is > 0 and var existingRawPort)
+                {
+                    var wantRaw = $"{DirectMediaRule} tcp:{existingRawPort}";
+                    if (list is null || !list.Contains(wantRaw, StringComparison.Ordinal))
+                    {
+                        try { await Adb(adb, ["-s", d, "reverse", DirectMediaRule, $"tcp:{existingRawPort}"], ct); }
+                        catch { }
+                    }
+                }
+                MarkPhysicalUsbReady(d);
+                await LightIfNew(d, adb, "phone reconnected", ct);
+                continue;
+            }
             // the phone had a rule already: this agent restarted (its USB port changed), the phone was not plugged in now
             var moved = HasAnyRule(list);
             if (_stopping) return false; // the agent is closing: a rule set now would be left behind (RemoveBeforeThePortCloses)
@@ -1487,10 +1526,16 @@ public sealed partial class AdbReverse(ConfigStore cfg, ILogger<AdbReverse> log,
             }
             _stepRefused.Remove($"{d}:reverse");
             _pending.Remove(d);
+            if (!AgentConfig.IsNetworkSerial(d) && DirectMediaTcpPort?.Invoke() is > 0 and var rawMediaPort)
+            {
+                try { await Adb(adb, ["-s", d, "reverse", DirectMediaRule, $"tcp:{rawMediaPort}"], ct); }
+                catch { }
+            }
             _reverseSet.Add(d);
             _setHere[d] = sdk;
             if (listable) _ruleSeenAt[d] = Clock();
             if (transports?.TryGetValue(d, out var transport) == true) _transport[d] = transport;
+            MarkPhysicalUsbReady(d);
             if (moved) { log.LogInformation("{Device}: adb reverse moved to this agent", d); await LightIfNew(d, adb, "phone reconnected", ct); continue; }
             // the adb server was restarted: the phone was set up already, and is left as it is
             if (_quiet.Remove(d) && Environment.TickCount64 < _quietUntil)
@@ -1746,16 +1791,31 @@ public sealed partial class AdbReverse(ConfigStore cfg, ILogger<AdbReverse> log,
         .Select(l => l.Split([' ', '\t', '\r'], StringSplitOptions.RemoveEmptyEntries))
         .Any(p => p.Length >= 2 && p[^2] == Rule && p[^1] == TargetRule);
 
+    private void MarkPhysicalUsbReady(string serial)
+    {
+        if (AgentConfig.IsNetworkSerial(serial)) return;
+        if (_physicalUsbReady.Add(serial) && _physicalUsbReady.Count == 1)
+        {
+            try { PhysicalUsbStateChanged?.Invoke(true); } catch { }
+        }
+    }
+
     private void SetDevices(string[] devices)
     {
         _awakeSet.RemoveWhere(k => !devices.Any(d => k.StartsWith(d + ":")));
         _reverseSet.IntersectWith(devices); // plugged in again: the rule has to be set again
+        var hadPhysicalUsb = _physicalUsbReady.Count > 0;
+        _physicalUsbReady.IntersectWith(devices);
         // A timed-out reverse command may still have installed the rule. Keep its API level until cleanup.
         foreach (var gone in _sdk.Keys.Except(devices).Where(d => !_pending.Contains(d)).ToList()) _sdk.Remove(gone);
         foreach (var gone in _transport.Keys.Except(devices).ToList()) _transport.Remove(gone);
         foreach (var gone in _ruleSeenAt.Keys.Except(devices).ToList()) _ruleSeenAt.Remove(gone);
         var changed = string.Join(",", devices) != string.Join(",", _devices);
         _devices = devices;
+        if (hadPhysicalUsb && _physicalUsbReady.Count == 0)
+        {
+            try { PhysicalUsbStateChanged?.Invoke(false); } catch { }
+        }
         if (changed) StateChanged?.Invoke();
     }
 

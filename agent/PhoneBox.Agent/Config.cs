@@ -2775,11 +2775,11 @@ public sealed partial class ConfigStore(string path)
     public string? SetPhoneMicNoiseSuppression(bool? on) =>
         SetSwitch(on, PhoneMicNoiseSuppressionSwitch);
 
-    /// <summary>Updates Phone webcam quality profile ("auto", "720p", "1080p") under the settings lock.</summary>
+    /// <summary>Updates Phone webcam quality profile ("auto", "fast", "stable", "quality", "720p", "1080p") under the settings lock.</summary>
     public string? SetPhoneWebcamQuality(string quality)
     {
         var norm = (quality ?? "auto").Trim().ToLowerInvariant();
-        if (norm is not ("auto" or "720p" or "1080p")) norm = "auto";
+        if (norm is not ("auto" or "720p" or "1080p" or "fast" or "stable" or "quality")) norm = "auto";
         lock (_lock)
         {
             RefreshLocked();

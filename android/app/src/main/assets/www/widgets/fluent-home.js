@@ -1590,25 +1590,77 @@ W['fluent-home'] = {
     };
 
     // ---------------- Bottom: Left-Aligned Light Frosted Windows 11 Taskbar ----------------
+    const bindUtilTapHold = (btn, onTap, onHold, holdMs = 460) => {
+      let holdTimer = 0;
+      let armTimer = 0;
+      let holdStart = null;
+      let suppressClick = false;
+      const clearHold = () => {
+        clearTimeout(holdTimer);
+        clearTimeout(armTimer);
+        holdTimer = 0;
+        armTimer = 0;
+        holdStart = null;
+        btn.classList.remove('holding');
+      };
+      btn.addEventListener('contextmenu', (e) => { e.preventDefault(); });
+      btn.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        suppressClick = false;
+        clearHold();
+        holdStart = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        armTimer = setTimeout(() => {
+          if (holdStart) btn.classList.add('holding');
+        }, 140);
+        holdTimer = setTimeout(() => {
+          if (!holdStart) return;
+          suppressClick = true;
+          clearHold();
+          haptic();
+          onHold();
+        }, holdMs);
+      });
+      btn.addEventListener('pointermove', (e) => {
+        if (!holdStart || e.pointerId !== holdStart.id) return;
+        if (Math.abs(e.clientX - holdStart.x) > 10 || Math.abs(e.clientY - holdStart.y) > 10) {
+          clearHold();
+        }
+      });
+      btn.addEventListener('pointerup', (e) => {
+        if (holdStart && e.pointerId === holdStart.id) clearHold();
+      });
+      btn.addEventListener('pointercancel', clearHold);
+      btn.addEventListener('pointerleave', clearHold);
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (suppressClick) {
+          suppressClick = false;
+          return;
+        }
+        haptic();
+        onTap();
+      });
+    };
+
     const startBtn = h('button', 'fh-tb-util fh-tb-start', winStartSvg());
     startBtn.type = 'button';
-    startBtn.setAttribute('aria-label', tp('Start (Win)'));
-    startBtn.title = tp('Start (Win)');
-    startBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      haptic();
-      api('/controls/running-apps/hotkey?action=start', 'POST').catch(() => {});
-    });
+    startBtn.setAttribute('aria-label', tp('Start (Win) · Giữ để mở Taskbar'));
+    startBtn.title = tp('Start (Win) · Giữ để mở Taskbar');
+    bindUtilTapHold(
+      startBtn,
+      () => { api('/controls/running-apps/hotkey?action=start', 'POST').catch(() => {}); },
+      () => { api('/controls/running-apps/hotkey?action=taskbar', 'POST').catch(() => {}); },
+    );
 
     const searchBtn = h('button', 'fh-tb-util fh-tb-search', searchSvg());
     searchBtn.type = 'button';
-    searchBtn.setAttribute('aria-label', tp('Search (Alt+Space)'));
-    searchBtn.title = tp('Search (Alt+Space)');
-    searchBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      haptic();
-      api('/controls/running-apps/hotkey?action=search', 'POST').catch(() => {});
-    });
+    searchBtn.setAttribute('aria-label', tp('Search (Alt+Space) · Giữ để PrintScreen'));
+    searchBtn.title = tp('Search (Alt+Space) · Giữ để PrintScreen');
+    bindUtilTapHold(
+      searchBtn,
+      () => { api('/controls/running-apps/hotkey?action=search', 'POST').catch(() => {}); },
+      () => { api('/controls/running-apps/hotkey?action=printscreen', 'POST').catch(() => {}); },
+    );
 
     // ---------------- Right Tray on Bottom Taskbar: Mic + Always-on Level Meter & Camera ----------------
     const micIcoBox = h('span', 'fh-tray-ico', micSvg(false));
@@ -2345,16 +2397,27 @@ W['fluent-home'] = {
             return;
           }
           haptic();
-          tbList.querySelectorAll('.fh-app-btn.active').forEach((el) => el.classList.remove('active'));
-          btn.classList.add('active');
+          const wasActive = btn.classList.contains('active');
+          tbList.querySelectorAll('.fh-app-btn.active').forEach((el) => {
+            el.classList.remove('active');
+            el.setAttribute('aria-pressed', 'false');
+          });
+          if (!wasActive) {
+            btn.classList.add('active');
+            btn.setAttribute('aria-pressed', 'true');
+          }
           try {
             if (fallbackDeck) {
               await api(`/controls/command/action?id=${encodeURIComponent(app.id)}&op=focus`, 'POST');
             } else {
-              await api(`/controls/running-apps/focus?id=${encodeURIComponent(app.id)}`, 'POST');
+              const res = await api(`/controls/running-apps/focus?id=${encodeURIComponent(app.id)}`, 'POST');
+              if (res && typeof res.minimized === 'boolean') {
+                btn.classList.toggle('active', !res.minimized);
+                btn.setAttribute('aria-pressed', String(!res.minimized));
+              }
             }
           } catch (_) {}
-          setTimeout(() => loadRunningApps(true), 350);
+          setTimeout(() => loadRunningApps(true), 250);
         });
         return btn;
       }));

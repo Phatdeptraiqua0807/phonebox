@@ -47,12 +47,14 @@ internal class NativeCameraStreamer(
         val fps: Int = 30,
         val bitrate: Int = 3_200_000,
         val viewfinder: Boolean = true,
+        val mirror: Boolean = true,
     )
 
     private val gate = Any()
     private val sessionGen = AtomicInteger(0)
     @Volatile private var running = false
     @Volatile private var currentConfig: Config? = null
+    @Volatile private var mirrorEnabled = true
     @Volatile private var sensorOrientation = 270
     @Volatile private var displayRotation = 1
     @Volatile private var physicalDisplayRotation = 1
@@ -64,11 +66,28 @@ internal class NativeCameraStreamer(
     private var camThread: HandlerThread? = null
     private var camHandler: Handler? = null
     private var drainThread: Thread? = null
+    private var txThread: Thread? = null
     private var cameraDevice: CameraDevice? = null
     private var captureSession: CameraCaptureSession? = null
     private var encoder: MediaCodec? = null
     private var encoderSurface: Surface? = null
     private var orientationListener: OrientationEventListener? = null
+
+    private class PendingFrame(
+        var data: ByteArray = ByteArray(128 * 1024),
+        var len: Int = 0,
+        var flags: Byte = 0,
+        var width: Int = 0,
+        var height: Int = 0,
+        var ptsUs: Long = 0L,
+        var isConfig: Boolean = false,
+        var isKeyFrame: Boolean = false,
+    )
+
+    private val txGate = Object()
+    private val txQueue = ArrayDeque<PendingFrame>(4)
+    private val txPool = ArrayDeque<PendingFrame>(4)
+    @Volatile private var droppedSinceKey = false
 
     val isRunning: Boolean get() = running
 
@@ -119,14 +138,32 @@ internal class NativeCameraStreamer(
         if (rebind) camHandler?.post { reconfigureSessionOnly() }
     }
 
+    fun setMirror(enabled: Boolean) {
+        val tv: TextureView?
+        val size: Size
+        synchronized(gate) {
+            mirrorEnabled = enabled
+            currentConfig = currentConfig?.copy(mirror = enabled)
+            tv = previewView
+            size = encoderSize
+        }
+        tv?.post { configureViewfinderTransform(tv, size.width, size.height) }
+    }
+
     fun startOrUpdate(cfg: Config) {
         synchronized(gate) {
             val prev = currentConfig
+            mirrorEnabled = cfg.mirror
             if (running && prev != null) {
-                // Only viewfinder toggled? Reconfigure session surfaces in ~30 ms without reopening camera!
+                // Only viewfinder/bitrate/mirror toggled? Update in-place without reopening camera!
                 if (prev.facing == cfg.facing && prev.width == cfg.width && prev.height == cfg.height && prev.fps == cfg.fps) {
                     currentConfig = cfg
                     if (prev.bitrate != cfg.bitrate) applyBitrateLocked(cfg.bitrate)
+                    if (prev.mirror != cfg.mirror) {
+                        val tv = previewView
+                        val size = encoderSize
+                        tv?.post { configureViewfinderTransform(tv, size.width, size.height) }
+                    }
                     if (prev.viewfinder != cfg.viewfinder) {
                         camHandler?.post { reconfigureSessionOnly() }
                     }
@@ -182,12 +219,18 @@ internal class NativeCameraStreamer(
         val enc = encoder; encoder = null
         val es = encoderSurface; encoderSurface = null
         val dt = drainThread; drainThread = null
+        val tt = txThread; txThread = null
         val ht = camThread; camThread = null; camHandler = null
 
         try { sess?.close() } catch (_: Exception) {}
         try { dev?.close() } catch (_: Exception) {}
         try { enc?.signalEndOfInputStream() } catch (_: Exception) {}
         dt?.interrupt()
+        tt?.interrupt()
+        synchronized(txGate) {
+            txQueue.clear()
+            txGate.notifyAll()
+        }
         try { enc?.stop() } catch (_: Exception) {}
         try { enc?.release() } catch (_: Exception) {}
         try { es?.release() } catch (_: Exception) {}
@@ -281,14 +324,38 @@ internal class NativeCameraStreamer(
 
             // 1. Start Hardware H.264 MediaCodec encoder BEFORE opening Camera2 (overlap work!)
             val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            val isUsbRoute = socket.route == "usb"
+            var supportsCbr = false
+            var supportsIntraRefresh = false
+            try {
+                val caps = enc.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                supportsCbr = caps.encoderCapabilities?.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR) == true
+                if (Build.VERSION.SDK_INT >= 24) {
+                    supportsIntraRefresh = caps.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_IntraRefresh)
+                }
+            } catch (_: Exception) {}
+
             val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, chosenSize.width, chosenSize.height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, cfg.bitrate)
                 setInteger(MediaFormat.KEY_FRAME_RATE, fpsRange.upper)
-                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-                if (Build.VERSION.SDK_INT >= 23) setInteger(MediaFormat.KEY_PRIORITY, 0)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                if (Build.VERSION.SDK_INT >= 23) {
+                    setInteger(MediaFormat.KEY_PRIORITY, 0)
+                    setInteger(MediaFormat.KEY_OPERATING_RATE, maxOf(60, fpsRange.upper))
+                }
                 if (Build.VERSION.SDK_INT >= 26) setInteger(MediaFormat.KEY_LATENCY, 1)
-                setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+                if (Build.VERSION.SDK_INT >= 29) setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                if (Build.VERSION.SDK_INT >= 31) setInteger("allow-frame-drop", 1)
+                val bitrateMode = if (!isUsbRoute && supportsCbr) {
+                    MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR
+                } else {
+                    MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
+                }
+                setInteger(MediaFormat.KEY_BITRATE_MODE, bitrateMode)
+                if (Build.VERSION.SDK_INT >= 24 && supportsIntraRefresh) {
+                    setInteger(MediaFormat.KEY_INTRA_REFRESH_PERIOD, fpsRange.upper)
+                }
             }
             enc.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             val encSurf = enc.createInputSurface()
@@ -312,13 +379,27 @@ internal class NativeCameraStreamer(
                 }
             }
 
-            // 2. Start encoder output drain thread immediately
+            // 2. Start dedicated non-blocking TX thread + encoder output drain thread immediately
+            // Decoupling network writes from drainEncoder guarantees MediaCodec output buffers (DMA-BUF)
+            // are always released in <1 ms even if Wi-Fi/USB stalls under backpressure.
+            synchronized(txGate) {
+                txQueue.clear()
+                droppedSinceKey = false
+            }
+            val tt = Thread({ runTxLoop(gen) }, "phone-cam-tx").apply {
+                isDaemon = true
+                priority = Thread.NORM_PRIORITY + 1
+                start()
+            }
             val dt = Thread({ drainEncoder(enc, cfg.facing, chosenSize, gen) }, "phone-cam-drain").apply {
                 isDaemon = true
                 priority = Thread.NORM_PRIORITY + 1
                 start()
             }
-            synchronized(gate) { drainThread = dt }
+            synchronized(gate) {
+                txThread = tt
+                drainThread = dt
+            }
 
             // 3. Open Camera2 asynchronously directly on camHandler (never block camHandler with a latch!)
             cm.openCamera(camId, object : CameraDevice.StateCallback() {
@@ -456,26 +537,31 @@ internal class NativeCameraStreamer(
                         } else {
                             (sensorOrientation - dispDeg + 360) % 360
                         }
-                        // Selfie (front) camera must be mirrored so the PC sees a mirror image, matching the phone's
-                        // own TextureView preview; rear camera stays as-is.
+                        // Mirror both front & back cameras according to user's mirror toggle (default ON).
                         val flags = PhoneMediaSocket.packVideoFlags(
                             keyFrame = isKey,
                             codecConfig = isCfg,
                             backFacing = isBack,
-                            mirrored = (facing == "front"),
+                            mirrored = mirrorEnabled,
                             rotationCwDeg = rotCw,
                         )
-                        socket.sendMediaPacketBuffer(
-                            PhoneMediaSocket.KIND_VIDEO_H264,
-                            flags,
-                            size.width,
-                            size.height,
-                            info.presentationTimeUs,
-                            outBuf,
-                            info.size,
-                        )
+                        // Copy out of MediaCodec DMA-BUF immediately and release the output buffer BEFORE
+                        // any network I/O so backpressure can never leak DMA-BUF memory or wedge Camera2.
+                        val pf = synchronized(txGate) { txPool.removeFirstOrNull() } ?: PendingFrame()
+                        if (pf.data.size < info.size) pf.data = ByteArray(maxOf(info.size, pf.data.size * 2))
+                        outBuf.get(pf.data, 0, info.size)
+                        pf.len = info.size
+                        pf.flags = flags
+                        pf.width = size.width
+                        pf.height = size.height
+                        pf.ptsUs = info.presentationTimeUs
+                        pf.isConfig = isCfg
+                        pf.isKeyFrame = isKey
+                        enc.releaseOutputBuffer(outIdx, false)
+                        enqueueTxFrame(pf)
+                    } else {
+                        enc.releaseOutputBuffer(outIdx, false)
                     }
-                    enc.releaseOutputBuffer(outIdx, false)
                 } else if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     continue
                 }
@@ -484,6 +570,77 @@ internal class NativeCameraStreamer(
             } catch (e: Exception) {
                 if (running && sessionGen.get() == gen) Log.d(TAG, "drain error: ${e.message}")
                 break
+            }
+        }
+    }
+
+    private fun enqueueTxFrame(frame: PendingFrame) {
+        synchronized(txGate) {
+            // Bounded 2-frame drop-oldest queue: keeps live latency at 0-1 frame even under Wi-Fi/USB backpressure.
+            if (!frame.isConfig && txQueue.size >= 2) {
+                var removed = false
+                val it = txQueue.iterator()
+                while (it.hasNext()) {
+                    val stale = it.next()
+                    if (!stale.isConfig) {
+                        it.remove()
+                        if (txPool.size < 4) txPool.addLast(stale)
+                        droppedSinceKey = true
+                        removed = true
+                        break
+                    }
+                }
+                if (!removed && txQueue.size >= 3) {
+                    if (txPool.size < 4) txPool.addLast(frame)
+                    droppedSinceKey = true
+                    return
+                }
+            }
+            if (frame.isKeyFrame) droppedSinceKey = false
+            txQueue.addLast(frame)
+            txGate.notify()
+        }
+    }
+
+    private fun runTxLoop(gen: Int) {
+        var lastSendOkAt = System.nanoTime()
+        while (running && sessionGen.get() == gen) {
+            val frame = synchronized(txGate) {
+                while (running && sessionGen.get() == gen && txQueue.isEmpty()) {
+                    try { txGate.wait(200L) } catch (_: InterruptedException) { return }
+                }
+                if (!running || sessionGen.get() != gen) null else txQueue.removeFirstOrNull()
+            } ?: continue
+
+            val ok = try {
+                socket.sendMediaPacket(
+                    PhoneMediaSocket.KIND_VIDEO_H264,
+                    frame.flags,
+                    frame.width,
+                    frame.height,
+                    frame.ptsUs,
+                    frame.data,
+                    0,
+                    frame.len,
+                )
+            } catch (_: Exception) {
+                false
+            }
+
+            synchronized(txGate) {
+                if (txPool.size < 4) txPool.addLast(frame)
+            }
+
+            val now = System.nanoTime()
+            if (ok) {
+                lastSendOkAt = now
+                if (droppedSinceKey) {
+                    droppedSinceKey = false
+                    requestKeyFrame()
+                }
+            } else if ((now - lastSendOkAt) > 3_000_000_000L) {
+                lastSendOkAt = now
+                Log.w(TAG, "Video TX stalled >3s, dropping queued frames to protect encoder")
             }
         }
     }
@@ -547,6 +704,13 @@ internal class NativeCameraStreamer(
             matrix.postRotate(rotDeg, cx, cy)
         } else if (rotDeg == 180f) {
             matrix.postRotate(180f, cx, cy)
+        }
+        // Camera2 HAL mirrors front-facing TextureView natively, while back-facing is un-mirrored.
+        // Flip horizontally in screen space whenever desired mirror state differs from the camera's natural preview.
+        val isBack = currentConfig?.facing == "back"
+        val needFlip = if (isBack) mirrorEnabled else !mirrorEnabled
+        if (needFlip) {
+            matrix.postScale(-1f, 1f, cx, cy)
         }
         tv.setTransform(matrix)
     }

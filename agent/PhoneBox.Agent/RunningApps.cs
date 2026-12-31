@@ -88,23 +88,83 @@ public sealed class RunningAppsService
 #endif
     }
 
-    public bool Focus(string? id)
+    internal static string? HotkeySpec(string? action) => action?.ToLowerInvariant() switch
+    {
+        "start" => "win",
+        "taskbar" => "win+t",
+        "search" => "alt+space",
+        "printscreen" => "printscreen",
+        "win-home" => "win+home",
+        _ => null,
+    };
+
+    internal static bool ShouldMinimizeOnTaskbarClick(
+        bool isMinimized,
+        nint windowHandle,
+        nint foregroundHandle,
+        nint foregroundRootOwner,
+        bool sameForegroundProcess)
+    {
+        if (isMinimized) return false;
+        if (windowHandle != 0 && foregroundHandle != 0)
+        {
+            if (foregroundHandle == windowHandle || foregroundRootOwner == windowHandle)
+                return true;
+        }
+        return sameForegroundProcess;
+    }
+
+    public bool Focus(string? id) => ToggleFocus(id).Ok;
+
+    /// <summary>
+    /// Windows taskbar toggle semantics: if the app's window is currently active/foreground (and not minimized),
+    /// minimizes it; otherwise restores and focuses it.
+    /// </summary>
+    public (bool Ok, bool Minimized) ToggleFocus(string? id)
     {
 #if WINDOWS
-        if (string.IsNullOrWhiteSpace(id)) return false;
-        var apps = CurrentApps(force: false);
+        if (string.IsNullOrWhiteSpace(id)) return (false, false);
+        // Always refresh live foreground/minimized state so rapid tap-to-focus then tap-to-minimize never uses stale cache.
+        var apps = CurrentApps(force: true);
         var match = apps.FirstOrDefault(a => a.Id.Equals(id, StringComparison.Ordinal));
-        if (match is null)
+        if (match is null) return (false, false);
+
+        var fgHwnd = FrontWindow.GetForegroundWindow();
+        var fgRootOwner = fgHwnd != 0 ? GetAncestor(fgHwnd, GA_ROOTOWNER) : 0;
+        var fgApp = FrontWindow.CurrentApp();
+        var sameFgProcess = fgApp is not null
+            && fgApp.Process.Equals(match.Process, StringComparison.OrdinalIgnoreCase);
+
+        var targetHwnd = match.Handle;
+        var isMinimized = targetHwnd == 0 || !IsWindow(targetHwnd) || IsIconic(targetHwnd);
+        if (ShouldMinimizeOnTaskbarClick(isMinimized, targetHwnd, fgHwnd, fgRootOwner, sameFgProcess))
         {
-            apps = CurrentApps(force: true);
-            match = apps.FirstOrDefault(a => a.Id.Equals(id, StringComparison.Ordinal));
+            var minimizeHwnd = targetHwnd;
+            if (sameFgProcess && fgHwnd != 0)
+            {
+                var fgRoot = GetAncestor(fgHwnd, GA_ROOT);
+                var candidateFg = fgRoot != 0 ? fgRoot : fgHwnd;
+                if (IsWindow(candidateFg) && !IsIconic(candidateFg))
+                    minimizeHwnd = candidateFg;
+            }
+            if (minimizeHwnd != 0 && IsWindow(minimizeHwnd))
+            {
+                ShowWindowAsync(minimizeHwnd, SW_MINIMIZE);
+                lock (_gate) { _lastAt = 0; }
+                return (true, true);
+            }
         }
-        if (match is null) return false;
-        if (match.Handle != 0 && WindowsDeckNative.FocusWindow(match.Handle)) return true;
-        return WindowsDeckNative.Focus(match.Process);
+
+        var focused = (match.Handle != 0 && WindowsDeckNative.FocusWindow(match.Handle))
+            || WindowsDeckNative.Focus(match.Process);
+        if (focused)
+        {
+            lock (_gate) { _lastAt = 0; }
+        }
+        return (focused, false);
 #else
         _ = id;
-        return false;
+        return (false, false);
 #endif
     }
 
@@ -445,12 +505,17 @@ public sealed class RunningAppsService
                 if (!_order.ContainsKey(procName))
                     _order[procName] = ++_nextOrder;
 
-                var isActive = hwnd == fgHwnd
-                    || (fgApp is not null && fgApp.Process.Equals(procName, StringComparison.OrdinalIgnoreCase));
+                var isMinimized = IsIconic(hwnd);
+                var isExactFg = fgHwnd != 0 && (hwnd == fgHwnd || GetAncestor(fgHwnd, GA_ROOTOWNER) == hwnd);
+                var isActive = !isMinimized && (isExactFg
+                    || (fgApp is not null && fgApp.Process.Equals(procName, StringComparison.OrdinalIgnoreCase)));
 
                 var id = MakeOpaqueId(procName);
                 var candidate = new TrackedApp(id, displayName, procName, title, hwnd, pid, isActive);
-                if (!byProcess.TryGetValue(procName, out var existing) || (candidate.Active && !existing.Active))
+                if (!byProcess.TryGetValue(procName, out var existing)
+                    || isExactFg
+                    || (candidate.Active && !existing.Active)
+                    || (!candidate.Active && !existing.Active && !isMinimized && IsIconic(existing.Handle)))
                 {
                     byProcess[procName] = candidate;
                 }
@@ -550,6 +615,8 @@ public sealed class RunningAppsService
     private const int GCLP_HICONSM = -34;
     private const int SW_MINIMIZE = 6;
     private const int SW_RESTORE = 9;
+    private const uint GA_ROOT = 2;
+    private const uint GA_ROOTOWNER = 3;
 
     private delegate bool EnumWindowsProc(nint hwnd, nint lParam);
 
@@ -561,6 +628,7 @@ public sealed class RunningAppsService
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool IsZoomed(nint hwnd);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool ShowWindowAsync(nint hwnd, int cmdShow);
     [DllImport("user32.dll")] private static extern nint GetWindow(nint hwnd, uint cmd);
+    [DllImport("user32.dll")] private static extern nint GetAncestor(nint hwnd, uint flags);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern nint GetWindowLongPtr(nint hwnd, int index);
     [DllImport("user32.dll", EntryPoint = "GetClassLongPtrW")] private static extern nint GetClassLongPtr(nint hwnd, int index);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextLength(nint hwnd);

@@ -1,5 +1,7 @@
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Net.WebSockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -25,7 +27,10 @@ public sealed class PhoneMediaHub
     private WebSocket? _activeSocket;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private string _activeRoute = "none"; // "usb", "wifi", "none"
+    private volatile string _directLane = "ws"; // "udp", "raw-tcp", "ws"
     private string _activeDevice = "";
+    private long _directSessionToken;
+    private long _lastPliAt;
     private long _connectedAt;
     private long _lastPacketAt;
     // Seed from UTC epoch ms so seq stays strictly monotonic even across PhoneBoxAgent restarts.
@@ -36,6 +41,7 @@ public sealed class PhoneMediaHub
     private string _videoQuality = "auto";
     private string _micSource = "mic-camcorder";
     private bool _viewfinder = true;
+    private bool _mirror = true;
     private bool _pendingKeyFrame;
     private int _requestedWidth;
     private int _requestedHeight;
@@ -52,6 +58,9 @@ public sealed class PhoneMediaHub
 
     /// <summary>Optional hint returning true when a physical USB cable is currently attached (prevents 720p->1080p double open).</summary>
     public Func<bool>? UsbHintProvider { get; set; }
+
+    /// <summary>Optional provider returning the latest PC GPU decode+transform time in milliseconds for phone HUD telemetry.</summary>
+    public Func<double>? DecodeMsProvider { get; set; }
 
     /// <summary>Raised whenever demand changes so <c>/api/stream</c> SSE wakes the phone in &lt;5 ms.</summary>
     public event Action<MediaDemandPayload>? DemandChanged;
@@ -76,8 +85,12 @@ public sealed class PhoneMediaHub
     }
 
     public string ActiveRoute { get { lock (_gate) return _activeRoute; } }
+    public string DirectLane => _directLane;
     public bool IsUsb => string.Equals(ActiveRoute, "usb", StringComparison.OrdinalIgnoreCase);
     public long LastPacketAt => Interlocked.Read(ref _lastPacketAt);
+    public long DirectSessionToken => Volatile.Read(ref _directSessionToken);
+    public int DirectUdpPort { get; set; }
+    public int DirectRawTcpPort { get; set; }
     public int ActualWidth => _actualWidth;
     public int ActualHeight => _actualHeight;
     public int ActualFps => _actualFps;
@@ -89,7 +102,7 @@ public sealed class PhoneMediaHub
         lock (_gate) return BuildDemandLocked(consumeKeyFrame: false);
     }
 
-    public void UpdateCameraDemand(bool active, string facing, string qualityMode, bool viewfinder, int requestedWidth = 0, int requestedHeight = 0, bool forceKeyFrame = false)
+    public void UpdateCameraDemand(bool active, string facing, string qualityMode, bool viewfinder, int requestedWidth = 0, int requestedHeight = 0, bool forceKeyFrame = false, bool mirror = true)
     {
         MediaDemandPayload payload;
         bool changed;
@@ -98,12 +111,14 @@ public sealed class PhoneMediaHub
             var normFacing = facing == "back" ? "back" : "front";
             var normQuality = string.IsNullOrWhiteSpace(qualityMode) ? "auto" : qualityMode.Trim().ToLowerInvariant();
             changed = _camDemanded != active || _facing != normFacing || _videoQuality != normQuality
-                      || _viewfinder != viewfinder || _requestedWidth != requestedWidth || _requestedHeight != requestedHeight
+                      || _viewfinder != viewfinder || _mirror != mirror
+                      || _requestedWidth != requestedWidth || _requestedHeight != requestedHeight
                       || forceKeyFrame;
             _camDemanded = active;
             _facing = normFacing;
             _videoQuality = normQuality;
             _viewfinder = viewfinder;
+            _mirror = mirror;
             _requestedWidth = requestedWidth;
             _requestedHeight = requestedHeight;
             if (forceKeyFrame) _pendingKeyFrame = true;
@@ -163,7 +178,9 @@ public sealed class PhoneMediaHub
             MicBitrate: isUsb ? 96_000 : 64_000,
             Viewfinder: _viewfinder,
             RequestKeyFrame: kf,
-            Seq: _demandSeq);
+            Seq: _demandSeq,
+            Mirror: _mirror,
+            Quality: _videoQuality);
     }
 
     private void BroadcastDemand(MediaDemandPayload payload)
@@ -192,13 +209,92 @@ public sealed class PhoneMediaHub
             micCodec = payload.MicCodec,
             micBitrate = payload.MicBitrate,
             viewfinder = payload.Viewfinder,
+            mirror = payload.Mirror,
+            quality = payload.Quality,
             requestKeyFrame = payload.RequestKeyFrame,
             seq = payload.Seq,
+            route = ActiveRoute,
+            directToken = DirectSessionToken,
+            udpPort = DirectUdpPort,
+            rawTcpPort = DirectRawTcpPort,
         }, JsonOpts);
         var bytes = Encoding.UTF8.GetBytes(json);
         try
         {
             await _sendLock.WaitAsync();
+            try
+            {
+                if (ws.State == WebSocketState.Open)
+                    await ws.SendAsync(bytes, WebSocketMessageType.Text, true, CancellationToken.None);
+            }
+            finally { _sendLock.Release(); }
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Called by <see cref="AdbReverse"/> when physical USB reverse tunnels become ready (<c>true</c>) or
+    /// when the physical USB cable is unplugged (<c>false</c>).
+    /// </summary>
+    public void NotifyPhysicalUsbState(bool ready)
+    {
+        if (ready)
+        {
+            WebSocket? ws;
+            string route;
+            lock (_gate)
+            {
+                ws = _activeSocket;
+                route = _activeRoute;
+            }
+            if (ws is { State: WebSocketState.Open } && !string.Equals(route, "usb", StringComparison.OrdinalIgnoreCase))
+            {
+                _log.LogInformation("phone media: physical USB ready while on {Route}; pushing route-hint upgrade", route);
+                _ = SendRouteHintAsync(ws, usbReady: true);
+            }
+            StateSignal.Poke();
+            return;
+        }
+
+        // Physical USB cable was unplugged: immediately tear down any half-open USB socket so Wi-Fi failover
+        // is never blocked by RejectRedundant and the HUD never stays stuck on "Wire".
+        WebSocket? staleUsb = null;
+        lock (_gate)
+        {
+            if (_activeSocket is not null && string.Equals(_activeRoute, "usb", StringComparison.OrdinalIgnoreCase))
+            {
+                staleUsb = _activeSocket;
+                _activeSocket = null;
+                _activeRoute = "none";
+                _directLane = "ws";
+                Volatile.Write(ref _directSessionToken, 0);
+                _videoKbps = 0;
+                _actualFps = 0;
+            }
+        }
+        if (staleUsb is not null)
+        {
+            _log.LogInformation("phone media: physical USB detached; closing stale USB socket for instant Wi-Fi failover");
+            _ = Task.Run(() =>
+            {
+                try { staleUsb.Abort(); } catch { }
+            });
+            StateSignal.Poke();
+        }
+    }
+
+    private async Task SendRouteHintAsync(WebSocket ws, bool usbReady)
+    {
+        var json = JsonSerializer.Serialize(new
+        {
+            type = "route-hint",
+            usbReady,
+            rawTcpPort = DirectRawTcpPort,
+        }, JsonOpts);
+        var bytes = Encoding.UTF8.GetBytes(json);
+        try
+        {
+            if (!await _sendLock.WaitAsync(200)) return;
             try
             {
                 if (ws.State == WebSocketState.Open)
@@ -218,21 +314,31 @@ public sealed class PhoneMediaHub
             return;
         }
 
+        // Verify claimed "usb" route against physical USB state so Wireless ADB reverse tunnels never masquerade as wired USB.
+        if (string.Equals(route, "usb", StringComparison.OrdinalIgnoreCase) && UsbHintProvider is { } usbCheck && !usbCheck())
+        {
+            _log.LogInformation("phone media ws: downgrading claimed usb route to wifi (no physical USB attached)");
+            route = "wifi";
+        }
+
         using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
         WebSocket? replaced = null;
         MediaDemandPayload initialDemand;
 
         lock (_gate)
         {
-            // USB always wins over Wi-Fi; a fresh connection on the same route replaces any stale socket.
+            // USB wins over Wi-Fi ONLY while physical USB is still attached and recently active;
+            // a stale/half-open USB socket after unplug yields immediately to the incoming Wi-Fi failover.
             if (_activeSocket is { State: WebSocketState.Open } existing)
             {
                 var existingUsb = string.Equals(_activeRoute, "usb", StringComparison.OrdinalIgnoreCase);
                 var incomingUsb = string.Equals(route, "usb", StringComparison.OrdinalIgnoreCase);
-                if (existingUsb && !incomingUsb)
+                var usbPhysicallyPresent = UsbHintProvider?.Invoke() ?? true;
+                var lastActivityMs = Math.Max(_connectedAt, Interlocked.Read(ref _lastPacketAt));
+                var usbRecentlyActive = Environment.TickCount64 - lastActivityMs < 1500;
+                if (existingUsb && !incomingUsb && usbPhysicallyPresent && usbRecentlyActive)
                 {
-                    // Keep the superior USB socket; reject redundant Wi-Fi socket cleanly.
-                    _log.LogDebug("phone media ws: ignoring Wi-Fi socket while USB socket is active");
+                    _log.LogDebug("phone media ws: ignoring redundant Wi-Fi socket while active USB socket is live");
                     replaced = null;
                     goto RejectRedundant;
                 }
@@ -240,7 +346,9 @@ public sealed class PhoneMediaHub
             }
             _activeSocket = ws;
             _activeRoute = route;
+            _directLane = "ws";
             _activeDevice = deviceId;
+            _directSessionToken = GenerateSessionToken();
             _connectedAt = Environment.TickCount64;
             _windowStartMs = _connectedAt;
             _videoBytesWindow = 0;
@@ -313,6 +421,8 @@ public sealed class PhoneMediaHub
                 {
                     _activeSocket = null;
                     _activeRoute = "none";
+                    _directLane = "ws";
+                    Volatile.Write(ref _directSessionToken, 0);
                     _videoKbps = 0;
                     _actualFps = 0;
                     cleared = true;
@@ -329,6 +439,41 @@ public sealed class PhoneMediaHub
 
     RejectRedundant:
         try { await ws.CloseAsync(WebSocketCloseStatus.PolicyViolation, "usb-active", CancellationToken.None); } catch { }
+    }
+
+    /// <summary>Ingests a packet received over the zero-TLS Direct UDP or USB Raw TCP fast-path.</summary>
+    internal void IngestDirectPacket(MediaPacketHeader hdr, ReadOnlyMemory<byte> payload, string lane)
+    {
+        if (!string.Equals(_directLane, lane, StringComparison.Ordinal))
+        {
+            _directLane = lane;
+            _log.LogInformation("phone media direct fast-path active: {Lane}", lane);
+            StateSignal.Poke();
+        }
+        Interlocked.Exchange(ref _lastPacketAt, Environment.TickCount64);
+        DispatchPacket(hdr, payload);
+    }
+
+    /// <summary>Throttled PLI (Picture Loss Indication) triggered when UDP detects a missing fragment.</summary>
+    internal void NotifyDirectPacketLoss()
+    {
+        var now = Environment.TickCount64;
+        var prev = Interlocked.Read(ref _lastPliAt);
+        if (now - prev < 450) return;
+        if (Interlocked.CompareExchange(ref _lastPliAt, now, prev) == prev)
+            RequestKeyFrame();
+    }
+
+    private static long GenerateSessionToken()
+    {
+        Span<byte> b = stackalloc byte[8];
+        long token;
+        do
+        {
+            RandomNumberGenerator.Fill(b);
+            token = BinaryPrimitives.ReadInt64LittleEndian(b);
+        } while (token == 0);
+        return token;
     }
 
     private void DispatchPacket(MediaPacketHeader hdr, ReadOnlyMemory<byte> payload)
@@ -374,7 +519,48 @@ public sealed class PhoneMediaHub
             _videoBytesWindow = 0;
             _videoFramesWindow = 0;
             _windowStartMs = now;
+            _ = SendStatsOverSocketAsync(_actualFps, _videoKbps);
         }
+    }
+
+    private async Task SendStatsOverSocketAsync(int fps, int kbps)
+    {
+        WebSocket? ws;
+        string route;
+        string quality;
+        bool mirror;
+        lock (_gate)
+        {
+            ws = _activeSocket;
+            route = _activeRoute;
+            quality = _videoQuality;
+            mirror = _mirror;
+        }
+        if (ws is null || ws.State != WebSocketState.Open) return;
+        var decodeMs = Math.Round(DecodeMsProvider?.Invoke() ?? 0.0, 1);
+        var json = JsonSerializer.Serialize(new
+        {
+            type = "stats",
+            decodeMs,
+            fps,
+            kbps,
+            route,
+            lane = _directLane,
+            quality,
+            mirror,
+        }, JsonOpts);
+        var bytes = Encoding.UTF8.GetBytes(json);
+        try
+        {
+            if (!await _sendLock.WaitAsync(150)) return;
+            try
+            {
+                if (ws.State == WebSocketState.Open)
+                    await ws.SendAsync(bytes, WebSocketMessageType.Text, true, CancellationToken.None);
+            }
+            finally { _sendLock.Release(); }
+        }
+        catch { }
     }
 
     private void HandleTextTelemetry(string json)
@@ -396,6 +582,7 @@ public sealed class PhoneMediaHub
         {
             connected = IsConnected,
             route = ActiveRoute,
+            directLane = _directLane,
             width = _actualWidth > 0 ? _actualWidth : demand.Width,
             height = _actualHeight > 0 ? _actualHeight : demand.Height,
             fps = _actualFps,

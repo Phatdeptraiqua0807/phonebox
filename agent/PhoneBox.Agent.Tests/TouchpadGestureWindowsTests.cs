@@ -1,3 +1,4 @@
+#if WINDOWS
 using PhoneBox.Agent;
 using Xunit;
 
@@ -10,3 +11,4 @@ public sealed class TouchpadGestureWindowsTests
         Assert.Equal(["alt", "right"], KeySender.WindowsGestureCombo("swipe3left"));
     }
 }
+#endif

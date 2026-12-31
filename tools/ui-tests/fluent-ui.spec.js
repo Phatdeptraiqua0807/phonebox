@@ -371,8 +371,11 @@ test('Fluent Daylight Mica renders Montserrat, 3-layer depth clock + weather pil
   ]);
 
   // Clicking Start sends Windows hotkey, Search sends Alt+Space, and Depth Clock toggles hide-all-except-Rainmeter
+  // Holding Start opens Taskbar (action=taskbar), holding Search triggers PrintScreen (action=printscreen),
+  // and clicking an active app icon toggles minimize (removing .active immediately).
   await page.evaluate(() => {
     window.__tbActions = [];
+    window.__tbFocusCalls = [];
     const orig = window.fetch;
     window.fetch = (input, init) => {
       const url = typeof input === 'string' ? input : input.url;
@@ -383,18 +386,52 @@ test('Fluent Daylight Mica renders Montserrat, 3-layer depth clock + weather pil
             status: 200, headers: { 'Content-Type': 'application/json' },
           }));
         }
+        return Promise.resolve(new Response(JSON.stringify({ ok: true }), {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        }));
+      }
+      if (url.includes('/controls/running-apps/focus')) {
+        window.__tbFocusCalls.push(url);
+        return Promise.resolve(new Response(JSON.stringify({ ok: true, minimized: true }), {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        }));
       }
       return orig(input, init);
     };
   });
   await page.locator('.fh-tb-start').click();
   await page.locator('.fh-tb-search').click();
+
+  // Long-press Start -> opens Taskbar (without firing short click), Long-press Search -> PrintScreen
+  await page.evaluate(async () => {
+    const hold = async (sel) => {
+      const el = document.querySelector(sel);
+      const r = el.getBoundingClientRect();
+      const opts = { bubbles: true, cancelable: true, pointerId: 11, pointerType: 'touch', button: 0, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+      el.dispatchEvent(new PointerEvent('pointerdown', opts));
+      await new Promise((res) => setTimeout(res, 520));
+      el.dispatchEvent(new PointerEvent('pointerup', opts));
+      el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    };
+    await hold('.fh-tb-start');
+    await hold('.fh-tb-search');
+  });
+
+  // Clicking the currently active running-app icon minimizes it (drops .active)
+  const activeAppBtn = page.locator('.fh-app-btn.active').first();
+  await expect(activeAppBtn).toBeVisible();
+  await activeAppBtn.click();
+  await expect(page.locator('.fh-app-btn.active')).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.__tbFocusCalls.length)).toBe(1);
+
   // Tapping the clock/depth wallpaper area toggles desktop except Rainmeter (while tapping weather pill does NOT)
   await page.locator('.fh-weather').click();
   await page.locator('.fh-depth').click({ position: { x: 40, y: 40 } });
   await expect.poll(() => page.evaluate(() => window.__tbActions)).toEqual([
     '/agent/api/controls/running-apps/hotkey?action=start',
     '/agent/api/controls/running-apps/hotkey?action=search',
+    '/agent/api/controls/running-apps/hotkey?action=taskbar',
+    '/agent/api/controls/running-apps/hotkey?action=printscreen',
     '/agent/api/controls/running-apps/toggle-desktop',
   ]);
 

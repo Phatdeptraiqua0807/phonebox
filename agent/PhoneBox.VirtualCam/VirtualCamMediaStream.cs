@@ -245,9 +245,19 @@ public sealed unsafe class VirtualCamMediaStream :
         _worker = null;
     }
 
+    [DllImport("winmm.dll")]
+    private static extern uint timeBeginPeriod(uint uPeriod);
+
+    [DllImport("winmm.dll")]
+    private static extern uint timeEndPeriod(uint uPeriod);
+
     private void WorkerLoop(CancellationToken ct)
     {
         var lastDeliverTick = 0L;
+        var timerRaised = false;
+        try { timerRaised = timeBeginPeriod(1) == 0; } catch { }
+        try
+        {
         while (!ct.IsCancellationRequested && !_shutdown)
         {
             if (_state != MF_STREAM_STATE.MF_STREAM_STATE_RUNNING || !_requests.TryDequeue(out var token))
@@ -276,7 +286,7 @@ public sealed unsafe class VirtualCamMediaStream :
                     if (remain <= 0) break;
                     if (now - lastDeliverTick >= frameIntervalMs && (ring is null || ring.ProducerState != 2))
                         break;
-                    Thread.Sleep(Math.Min(remain, 2));
+                    Thread.Sleep(1);
                 }
 
                 if (ct.IsCancellationRequested || _shutdown || _state != MF_STREAM_STATE.MF_STREAM_STATE_RUNNING)
@@ -291,6 +301,11 @@ public sealed unsafe class VirtualCamMediaStream :
                 if (ct.IsCancellationRequested || _shutdown) break;
                 Thread.Sleep(15);
             }
+        }
+        }
+        finally
+        {
+            if (timerRaised) { try { _ = timeEndPeriod(1); } catch { } }
         }
     }
 
