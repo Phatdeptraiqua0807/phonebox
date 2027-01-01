@@ -1444,6 +1444,22 @@ public sealed partial class SessionMonitor(ILogger<SessionMonitor> log, ConfigSt
         return list;
     }
 
+    internal string? CodexRollout(string id, IReadOnlyList<ClaudeCredentialDir> extraHomes)
+    {
+        if (!Snapshot().Any(session => session.Id == id && session.Tool == "codex")) return null;
+
+        var roots = extraHomes.Select(home => (Root: Path.Combine(home.FullPath(), "sessions"), Suffix: "@" + home.Label))
+            .Prepend((Path.Combine(Home, ".codex", "sessions"), ""));
+        foreach (var (root, suffix) in roots)
+        {
+            if (!_codexDiscovery.TryGetValue(root, out var discovered)) continue;
+            var path = Array.Find(discovered.Files,
+                file => string.Equals("codex:" + Path.GetFileName(file) + suffix, id, StringComparison.Ordinal));
+            if (path is not null) return path;
+        }
+        return null;
+    }
+
     internal IEnumerable<AgentSession> ReadCodex(string? sessionsRoot = null, bool rescan = false)
     {
         var root = sessionsRoot ?? Path.Combine(Home, ".codex", "sessions");

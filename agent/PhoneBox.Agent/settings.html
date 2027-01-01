@@ -1866,6 +1866,7 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
         <label class="check"><input type="checkbox" data-bind="display.confirmHighRiskSecondTap"> <span data-i18n="s.approvals.confirmHighRiskSecondTap">Confirm high-risk Allow with a second tap</span></label>
         <div class="row" style="margin-bottom:8px"><b style="min-width:92px" data-i18n="s.approvals.codex">Codex</b><button class="btn" id="codexHookBtn" data-i18n="s.claude.installHook">Install hook</button><span class="hint" id="codexHookState"></span></div>
         <p class="hint" id="codexHookTrust" style="display:none;margin:-2px 0 12px 100px" data-i18n-html="s.approvals.codexTrust">Required once: start a new Codex session, then trust the PhoneBox hook in <b>Settings › Hooks</b> (desktop) or <code>/hooks</code> (CLI).</p>
+        <label class="check"><input type="checkbox" data-bind="codexBar.shareCodexConversation"> <span data-i18n="s.codex.shareConversation">Show the Codex conversation on the phone</span></label>
         <div id="codexMcp" hidden>
           <label class="check"><input type="checkbox" data-bind="claude.codexQuestions"> <span data-i18n="s.codex.questions">Allow local apps to ask questions via ask_on_phone. Enable phone prompts and save first.</span></label>
           <div id="codexQuestionDetails" hidden>

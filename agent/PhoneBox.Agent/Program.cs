@@ -2247,6 +2247,12 @@ app.ForPhone("shows a session on the computer").MapPost("/api/work/show", (strin
 // "Show the conversation on the phone" setting is on; only a session the monitor currently sees.
 app.ForPhone("a session's conversation (off by default)").MapGet("/api/work/conversation", async (HttpContext ctx, string id, ConfigStore cfg, SessionMonitor sessions, CancellationToken ct) =>
 {
+    if (id.StartsWith("codex:", StringComparison.Ordinal))
+    {
+        var codex = cfg.Get().CodexBar;
+        return Results.Json(CodexTranscript.ForPhone(codex.ShareCodexConversation, id,
+            sessionId => sessions.CodexRollout(sessionId, codex.ExtraCodexHomes)));
+    }
     // DSH keeps the chat in the session log the monitor already found, so it needs no home lookup.
     if (id.StartsWith("dsh:", StringComparison.Ordinal))
         return Results.Json(DshTranscript.ForEndpoint(cfg, sessions, id));

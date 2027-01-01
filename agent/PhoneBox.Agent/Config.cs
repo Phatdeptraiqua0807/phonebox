@@ -4505,6 +4505,8 @@ public sealed class CodexBarConfig
     public ActiveHoursConfig? ActiveHours { get; set; } = new();
     /// <summary>Opt-in: poll live Codex quotas through the local Codex CLI app-server (off by default).</summary>
     public bool CodexLiveQuota { get; set; }
+    /// <summary>Opt-in: show recent Codex messages and tool names in the paired panel.</summary>
+    public bool ShareCodexConversation { get; set; }
     /// <summary>How often the Codex CLI and the Grok CLI are asked for quotas, in minutes. Stays on this computer.</summary>
     public int CliIntervalMinutes { get; set; } = 3;
     /// <summary>Opt-in: read a Grok Build sign-in with <c>grok usage --json</c> (off by default). A live xAI token still uses the billing host.</summary>
@@ -4516,7 +4518,7 @@ public sealed class CodexBarConfig
 
     /// <summary>Every field but the folders of <see cref="ExtraCodexHomes"/> and the CLI poll interval: a new field goes
     /// here too, unless it must stay on this computer (a test checks that nothing else is left out).</summary>
-    public object ForPhone() => new { Providers, Rotate, PageSize, RotateInterval, CodexLiveQuota, GrokCliQuota, ActiveHours };
+    public object ForPhone() => new { Providers, Rotate, PageSize, RotateInterval, CodexLiveQuota, ShareCodexConversation, GrokCliQuota, ActiveHours };
 }
 
 public sealed class ActiveHoursConfig

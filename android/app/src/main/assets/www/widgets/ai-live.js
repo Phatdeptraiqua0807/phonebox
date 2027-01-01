@@ -6,7 +6,7 @@ import {
 } from '../main.js';
 import { W } from '../registry.js';
 
-const CONVERSATION_TOOLS = new Set(['antigravity', 'claude', 'kiro', 'opencode', 'dsh']);
+const CONVERSATION_TOOLS = new Set(['antigravity', 'claude', 'codex', 'kiro', 'opencode', 'dsh']);
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 // Crisp monochrome line-art icons (16x16 viewBox, stroke-only, zero emojis).
@@ -903,7 +903,7 @@ W['ai-live'] = {
         ].filter(([, v]) => v);
         body.replaceChildren(
           h('div', 'ail-kv-list', cells.map(([k, v]) => h('div', 'ail-kv', h('span', null, tp(k)), h('code', null, v)))),
-          h('div', 'ail-empty compact', h('small', null, tp('Live timeline is available for Antigravity, Claude Code, OpenCode, Kiro, and DSH sessions.'))));
+          h('div', 'ail-empty compact', h('small', null, tp('Live timeline is available for Antigravity, Claude Code, Codex, OpenCode, Kiro, and DSH sessions.'))));
         return;
       }
 
@@ -920,12 +920,15 @@ W['ai-live'] = {
       if (!convData.enabled) {
         const hint = s.tool === 'antigravity'
           ? 'Bật "Show Antigravity chat, tool steps, and questions on the phone" trong Settings › Antigravity sessions.'
-          : tp('The conversation is off. Turn it on in Settings › Claude Code › Show the conversation on the phone.');
+          : s.tool === 'codex'
+            ? tp('The conversation is off. Turn it on in Settings › Show the Codex conversation on the phone.')
+            : tp('The conversation is off. Turn it on in Settings › Claude Code › Show the conversation on the phone.');
         body.replaceChildren(h('div', 'ail-empty', h('b', null, tp('Conversation sharing is off')), h('small', null, hint)));
         return;
       }
 
       const rawItems = buildTimelineItems(convData);
+      if (s.tool === 'codex') rawItems.sort((a, b) => a.at - b.at);
       const items = filter === 'tools'
         ? rawItems.filter((it) => it.kind === 'thought' || it.kind === 'tool')
         : rawItems;
