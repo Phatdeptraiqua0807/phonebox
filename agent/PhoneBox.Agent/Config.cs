@@ -78,6 +78,10 @@ public sealed class AgentConfig
     public ClaudeConfig Claude { get; set; } = new();
     /// <summary>Symbols for the Stocks widget watchlist.</summary>
     public List<string> Stocks { get; set; } = [];
+
+    /// <summary>Quote source for the stocks widget: tencent (with TWSE for Taiwan) never asks Yahoo; yahoo asks
+    /// Yahoo first for the codes it covers.</summary>
+    public string StockSource { get; set; } = "tencent";
     /// <summary>WorkBuddy sessions and phone approvals (off by default).</summary>
     public WorkBuddyConfig WorkBuddy { get; set; } = new();
     /// <summary>Cursor agent-transcript sessions on the AI sessions widget (off by default).</summary>
@@ -224,6 +228,8 @@ public sealed class AgentConfig
     public JiraConfig Jira { get; set; } = new();
     /// <summary>Linear as a source of the Task board widget (off by default). The API key stays on this computer and is write-only.</summary>
     public LinearConfig Linear { get; set; } = new();
+    /// <summary>Todoist as a source of the Task board widget (off by default). The personal API token stays on this computer and is write-only.</summary>
+    public TodoistConfig Todoist { get; set; } = new();
 
     /// <summary>IMAP accounts whose unread messages the Mail widget and the "unread mail" rule count (off by default). Passwords are write-only; the phone gets names and counts, and the latest senders and subjects only for a widget with that option on.</summary>
     public MailConfig Mail { get; set; } = new();
@@ -329,7 +335,7 @@ public sealed class AgentConfig
         },
         pages = PagesFor(deviceId).Select(p => new
         {
-            p.Id, p.Title, p.Icon, p.Enabled, p.SubPage, p.IdleSec, p.Appearance, p.PhotoBg, p.Upright,
+            p.Id, p.Title, p.TitleFromTemplate, p.Icon, p.Enabled, p.SubPage, p.IdleSec, p.Appearance, p.PhotoBg, p.Upright,
             // the page's own picture (photo background "A picture for this page"): its revision goes in the address
             pictureRev = p.PhotoBg is { Enabled: true, Source: PhotoBgConfig.ImageSource } && pagePicture?.Invoke(p.Id) is { } pictureRev
                 ? pictureRev.ToString(System.Globalization.CultureInfo.InvariantCulture) : null,
@@ -348,7 +354,7 @@ public sealed class AgentConfig
         shortcuts = Shortcuts.Select(s =>
         {
             var pic = shortcutIcon?.Invoke(s);
-            return new { s.Id, s.Label, s.Icon, s.Color, iconSize = s.IconSize, iconStyle = s.IconStyle, toggle = s.Toggle || PhoneBox.Agent.Shortcuts.HasOwnState(s.Cmd), hold = s.LongPress is not null,
+            return new { s.Id, s.Label, s.Icon, s.Color, iconSize = s.IconSize, iconStyle = s.IconStyle, toggle = s.Toggle || PhoneBox.Agent.Shortcuts.HasOwnState(s.Cmd), hold = s.LongPress is not null, hideLabel = s.HideLabel, holdToActivate = s.HoldToActivate,
                 // the sub page the key opens, only while this phone has it: otherwise the key is an ordinary one
                 subPage = s.SubPage is not null && PagesFor(deviceId).Any(p => p.Id == s.SubPage && p.Enabled) ? s.SubPage : null, s.SubPageHold,
                 s.Folder, s.FolderKeepOpen,
@@ -902,8 +908,12 @@ public sealed class DisplayConfig
     /// </summary>
     [JsonConverter(typeof(OptInBoolJsonConverter))]
     public bool PhoneCardEdit { get; set; }
-    /// <summary>default, amoled, midnight, warm, graphite, white, instrument, terminal, neumorphism, depth, umber, slate, paper, fluent or system (white in a light system theme, default in a dark one).</summary>
+/// <summary>A theme of the panel's themes.js (<see cref="Catalog.Themes"/>) or system (white in a light system theme, default in a dark one).</summary>
     public string Theme { get; set; } = "default";
+    /// <summary>The Tiles theme's side: "dark" (the default), "light", "system" (as the phone's own setting) or "sun" (light
+    /// while the sun is up at the weather location; the phone works it out, nothing is asked over the network).</summary>
+    [JsonConverter(typeof(LenientStringJsonConverter))]
+    public string ThemeMode { get; set; } = "dark";
     /// <summary>The panel's typeface (Settings › Display › Font): "system" (the default), "rounded", "serif" or "mono", each a
     /// stack of fonts the phone already has. An uploaded font (Custom font) still wins for a widget that chooses it.</summary>
     // a hand-edited number or object reads as "system" instead of stopping the whole file from loading
@@ -917,6 +927,9 @@ public sealed class DisplayConfig
     [JsonConverter(typeof(OptInBoolJsonConverter))]
     public bool EInkContrast { get; set; }
     public bool NoShadows { get; set; }
+    /// <summary>The panel's sliders are wide bars instead of thin lines, easier to hit on a small screen.</summary>
+    [JsonConverter(typeof(OptInBoolJsonConverter))]
+    public bool ThickSliders { get; set; }
     /// <summary>Widget surface fill as a percentage of the selected appearance's default opacity.</summary>
     public int WidgetFill { get; set; } = 100;
     /// <summary>Text size of the permission prompt card as a percentage, 100 to 200 (#1924): the card's text, padding
@@ -981,6 +994,10 @@ public sealed class DisplayConfig
     /// "normal".</summary>
     [JsonConverter(typeof(LenientStringJsonConverter))]
     public string PageSwipe { get; set; } = "normal";
+    /// <summary>Which way the pages lie: "sideways" (the default) or "vertical", one below the other, turned by swiping up
+    /// and down. Anything else reads as "sideways".</summary>
+    [JsonConverter(typeof(LenientStringJsonConverter))]
+    public string PageDirection { get; set; } = "sideways";
     /// <summary>Pages in a ring: past the last page the first one comes in under the finger like any other page turn, and
     /// the other way round (#1666). Off by default; with reduced motion, e-ink or fewer than three pages the ends keep
     /// today's jump. A malformed value (null, a string) reads as off.</summary>
@@ -1615,6 +1632,11 @@ public sealed class PageConfig
     public AppearanceConfig? Appearance { get; set; }
     public string Id { get; set; } = "";
     public string Title { get; set; } = "";
+    /// <summary>True when this page's title comes from a template: the panel translates it into the interface
+    /// language, the way a template's title has always behaved. False (the default, and every page whose title
+    /// the user typed): the title stays exactly as it is, also when it happens to be a word of the catalog.</summary>
+    [JsonConverter(typeof(OptInBoolJsonConverter))]
+    public bool TitleFromTemplate { get; set; }
     [JsonConverter(typeof(IconJsonConverter))]
     public string Icon { get; set; } = "";
     public bool Enabled { get; set; } = true;
@@ -1862,7 +1884,7 @@ public sealed class RuleConfig : RuleCondition
     [JsonIgnore]
     public string? LoadProblem { get; set; }
 
-    public static readonly string[] Triggers = ["session-waiting", "session-busy", "session-ended", "media-playing", "media-title", "process-running", "app-in-front", "title-in-front", "url-in-front", "mic-in-use", "camera-in-use", "obs-live", "calendar-event", "calendar-soon",
+    public static readonly string[] Triggers = ["session-waiting", "session-busy", "session-ended", "media-playing", "video-playing", "media-title", "process-running", "app-in-front", "title-in-front", "url-in-front", "mic-in-use", "camera-in-use", "obs-live", "calendar-event", "calendar-soon",
         "cpu-above", "cpu-temp-above", "phone-battery-temp-above", "phone-battery-below", "phone-battery-above", "idle", "time", "push", "quota-above", "quota-below", "quota-error", "quota-stale", "review-requested", "ci-failed", "battery-low", "ping-high", "website-down", "trello-due", "mail-unread", "mail-from", "always", "discord-joined", "discord-left"];
     public static readonly string[] Actions = ["goto", "notify", "push", "shortcut", "night"];
     /// <summary>The actions that happen on a phone, so they can run on chosen ones.</summary>
@@ -2432,6 +2454,10 @@ public sealed class Shortcut
     public string? SubPage { get; set; }
     /// <summary>With <see cref="SubPage"/>: only a long press opens the page, and a tap just runs the key.</summary>
     public bool SubPageHold { get; set; }
+    /// <summary>Draws the key without its name on the phone; the label stays for screen readers and the settings.</summary>
+    public bool HideLabel { get; set; }
+    /// <summary>A tap does nothing: only a long press runs this key's own action. Takes the place of <see cref="LongPress"/>.</summary>
+    public bool HoldToActivate { get; set; }
     /// <summary>Ids of the keys this key holds as a folder: a tap opens them in a window on the phone, and the key itself runs
     /// nothing. Null = not a folder; an empty list is a folder with nothing in it. A key has a folder or a
     /// <see cref="SubPage"/>, never both, and a folder holds no folder.</summary>
@@ -2488,7 +2514,7 @@ public sealed partial class ConfigStore(string path)
 
     /// <summary>
     /// Puts back each write-only secret the settings page leaves out of a save: the MQTT password, the Slack token, the
-    /// Ollama and Jellyfin API keys, the Kodi password, the Klipper and OctoPrint printers' API keys, the Bambu Lab printers' access codes, the TrueNAS servers' API keys, the Trello key and token the mail accounts' passwords, the Gitea access token, the Jira token and the Linear API key. Every check runs on its own; true when any
+    /// Ollama and Jellyfin API keys, the Kodi password, the Klipper and OctoPrint printers' API keys, the Bambu Lab printers' access codes, the TrueNAS servers' API keys, the Trello key and token the mail accounts' passwords, the Gitea access token, and those of <see cref="Integrations"/>. Every check runs on its own; true when any
     /// put one back, so the body is written again from <paramref name="proposed"/>.
     /// </summary>
     internal static bool KeepWriteOnly(AgentConfig? proposed, AgentConfig current)
@@ -2510,8 +2536,7 @@ public sealed partial class ConfigStore(string path)
         kept |= TrueNasConfig.KeepApiKeys(proposed, current.TrueNas);
         kept |= TrelloConfig.KeepSecrets(proposed, current.Trello);
         kept |= GiteaConfig.KeepSecrets(proposed, current.Gitea);
-        kept |= JiraConfig.KeepSecrets(proposed, current.Jira);
-        kept |= LinearConfig.KeepSecrets(proposed, current.Linear);
+        foreach (var integration in Integrations.All) kept |= integration.KeepSecrets(proposed, current);
         kept |= MailConfig.KeepPasswords(proposed, current.Mail);
         kept |= JellyfinConfig.KeepApiKey(proposed, current.Jellyfin);
         kept |= KodiConfig.KeepPassword(proposed, current.Kodi);
@@ -3079,6 +3104,7 @@ public sealed partial class ConfigStore(string path)
             .Where(PhoneRegistry.IsValidId).Cast<string>().Distinct(StringComparer.Ordinal).Take(AgentConfig.MaxBlockedPhones).ToList();
         c.Stocks = (c.Stocks ?? []).Select(StockService.NormalizeCode).OfType<string>()
             .Distinct(StringComparer.Ordinal).Take(20).ToList();
+        c.StockSource = c.StockSource == "yahoo" ? "yahoo" : "tencent";
         c.WorkBuddy ??= new();
         // Normalize quickReplies: trim texts, drop empty and overlong ones (a cut text would not be the
         // answer the user saved), deduplicate, cap at six; a null list reads as empty
@@ -3102,7 +3128,8 @@ public sealed partial class ConfigStore(string path)
         c.Display.ToastSize = c.Display.ToastSize is < 100 or > 200 ? 100 : ApprovalTextSizeJsonConverter.Step(c.Display.ToastSize);
         c.Display.ToastBackground = c.Display.ToastBackground is { } background && HexColor().IsMatch(background) ? background.ToLowerInvariant() : "";
         c.Display.ToastTextColor = c.Display.ToastTextColor is { } textColor && HexColor().IsMatch(textColor) ? textColor.ToLowerInvariant() : "";
-        c.Display.Theme = c.Display.Theme is "amoled" or "midnight" or "warm" or "graphite" or "white" or "instrument" or "terminal" or "neumorphism" or "depth" or "umber" or "slate" or "paper" or "fluent" or "system" ? c.Display.Theme : "default";
+c.Display.Theme = c.Display.Theme == "system" || Catalog.Themes.Contains(c.Display.Theme) ? c.Display.Theme : "default";
+        c.Display.ThemeMode = c.Display.ThemeMode is "light" or "system" or "sun" ? c.Display.ThemeMode : "dark";
         c.Display.FontStyle = c.Display.FontStyle is "rounded" or "serif" or "mono" ? c.Display.FontStyle : "system";
         c.Display.Hour12 = Hour12JsonConverter.Normalize(c.Display.Hour12);
         c.Display.ArtTint = ArtTintJsonConverter.Normalize(c.Display.ArtTint);
@@ -3112,6 +3139,7 @@ public sealed partial class ConfigStore(string path)
         c.Display.PageBar = c.Display.PageBar is "dots" or "auto" or "bar" or "rail" or "hidden" ? c.Display.PageBar : "dots";
         c.Display.PageBarSide = c.Display.PageBarSide is "bottom" or "left" or "right" ? c.Display.PageBarSide : "bottom";
         c.Display.PageAnimation = c.Display.PageAnimation is "fade" or "zoom" ? c.Display.PageAnimation : "slide";
+        c.Display.PageDirection = c.Display.PageDirection == "vertical" ? "vertical" : "sideways";
         c.Display.PageSwipe = c.Display.PageSwipe is "off" or "short" or "long" ? c.Display.PageSwipe : "normal";
         c.Display.PageSwipeDirection = c.Display.PageSwipeDirection is "vertical" ? "vertical" : "horizontal";
         c.Display.ControlsSide = c.Display.ControlsSide is "left" or "right" ? c.Display.ControlsSide : "none";
@@ -3353,6 +3381,7 @@ public sealed partial class ConfigStore(string path)
             s.Args = s.Cwd = s.StateKey = s.OffCmd = s.OffArgs = s.LongPress = s.SubPage = null;
             s.Steps = null;
             s.Toggle = false;
+            s.HoldToActivate = false; // a folder runs nothing, so there is no action to hold for
         }
         // the keys in it must exist (a deleted one drops out), once each, and none of them is a folder (itself included)
         var folderKeys = c.Shortcuts.Where(s => s.Folder is null).Select(s => s.Id).ToHashSet(StringComparer.Ordinal);
@@ -3365,6 +3394,7 @@ public sealed partial class ConfigStore(string path)
             if (s.SubPage is not null && !c.Pages.Any(p => p.Id == s.SubPage)) s.SubPage = null;
             if (s.SubPage is null) { s.SubPageHold = false; continue; }
             s.LongPress = null;
+            s.HoldToActivate = false; // the page already owns the hold
             s.Cmd ??= ""; // a key may open its page and do nothing else
         }
         // a long press runs another key: drop a blank, self-referencing or dangling target, or a folder (it runs nothing), so the phone never offers a hold that does nothing
@@ -3373,6 +3403,9 @@ public sealed partial class ConfigStore(string path)
             s.LongPress = s.LongPress?.Trim();
             if (string.IsNullOrEmpty(s.LongPress) || s.LongPress == s.Id || !folderKeys.Contains(s.LongPress)) s.LongPress = null;
         }
+        // hold to activate: the hold runs the key's own action, so it takes the place of a long-press target
+        foreach (var s in c.Shortcuts)
+            if (s.HoldToActivate) s.LongPress = null;
         // a cycle key: the keys it runs must exist (a deleted or renamed one drops out), and none of them is the cycle itself or a folder
         foreach (var s in c.Shortcuts)
         {
@@ -3406,8 +3439,7 @@ public sealed partial class ConfigStore(string path)
         c.Websites = WebsiteConfig.Normalized(c.Websites);
         c.Trello = TrelloConfig.Normalized(c.Trello);
         c.Gitea = GiteaConfig.Normalized(c.Gitea);
-        c.Jira = JiraConfig.Normalized(c.Jira);
-        c.Linear = LinearConfig.Normalized(c.Linear);
+        foreach (var integration in Integrations.All) integration.Normalize(c);
         c.Mail = MailConfig.Normalized(c.Mail);
         c.Jellyfin = JellyfinConfig.Normalized(c.Jellyfin);
         c.Kodi = KodiConfig.Normalized(c.Kodi);
@@ -3700,10 +3732,14 @@ public sealed partial class ConfigStore(string path)
                 p.Widgets = tpl.Widgets.Select(w => w.Clone()).ToList();
                 if (p.Type is not null) MigrateLegacy(p);
             }
-            if (string.IsNullOrWhiteSpace(p.Title)) p.Title = tpl?.Title ?? "Page";
+            var titleFromTemplate = false;
+            if (string.IsNullOrWhiteSpace(p.Title)) { p.Title = tpl?.Title ?? "Page"; titleFromTemplate = tpl is not null; }
             if (string.IsNullOrWhiteSpace(p.Icon)) p.Icon = tpl?.Icon ?? "▫️";
             p.Icon = IconText.Repair(p.Icon);
             p.Title = p.Title.Trim();
+            // a page whose title came from a template keeps the marker, so the panel translates it like the
+            // template's own; a title the user types in Settings clears it (the editor sets it to false)
+            if (titleFromTemplate) p.TitleFromTemplate = true;
             if (p.IdleSec is { } idleSec) p.IdleSec = Math.Clamp(idleSec, 0, 86400);
             // a photo background is off unless enabled; its dim and blur are bounded like the wallpaper's, its crop
             // stays inside the picture, and an unknown source reads as the Photo frame's pictures

@@ -13,7 +13,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
-/** The APK of the GitHub releases keeps its own update (#1274). */
+/** The APK of the GitHub releases keeps its own update (#1274) and can look up a caller's name. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class StoreTest {
@@ -27,11 +27,20 @@ class StoreTest {
         true
     } catch (_: PackageManager.NameNotFoundException) { false }
 
+    private fun hasUpdateFileProvider() =
+        context.packageManager.resolveContentProvider(AppUpdate.FILE_PROVIDER_AUTHORITY, 0) != null
+
     @Test
     fun canUpdateItself() {
         assertFalse(BuildConfig.FROM_PLAY)
         assertEquals("net.oxog.phonebox.deskpanel", context.packageName)
         assertTrue(Manifest.permission.REQUEST_INSTALL_PACKAGES in permissions())
         assertTrue(hasUpdateReceiver())
+        assertTrue(hasUpdateFileProvider())
+    }
+
+    @Test
+    fun canAskForContacts() {
+        assertTrue(Manifest.permission.READ_CONTACTS in permissions())
     }
 }

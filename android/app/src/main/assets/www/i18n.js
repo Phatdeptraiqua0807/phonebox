@@ -644,6 +644,7 @@
       's.display.theme.terminal': 'Terminal',
       's.display.theme.neumorphism': 'Neumorphism',
       's.display.theme.depth': 'Depth',
+      's.display.theme.fluent': 'Fluent UI',
       's.display.accent': 'Accent colour',
       's.display.artTint': 'Tint the background with the album art',
       's.display.orientation': 'Orientation',
@@ -1070,6 +1071,8 @@
       's.k.edit': 'Edit shortcut',
       's.k.label': 'Label',
       's.k.labelHint': 'Text shown on the key',
+      's.k.hideLabel': 'Hide label (icon only)',
+      's.k.hideLabelHint': 'The key shows only its icon on the phone; its name stays for screen readers and in the editor.',
       's.k.genOnSave': '(generated on save)',
       's.k.whatItDoes': 'What it does',
       's.k.runProgram': 'Run a program, file or address',
@@ -1272,6 +1275,8 @@
       's.k.longPress': 'Long press runs',
       's.k.longPressNone': 'Nothing (a long press does the same as a tap)',
       's.k.longPressHint': 'Hold the key on the phone for half a second to run this other key instead. Save a new key first to pick it here.',
+      's.k.holdToActivate': 'Hold to activate',
+      's.k.holdToActivateHint': 'A tap does nothing: hold the key on the phone for half a second to run it. Takes the place of a long press.',
       's.k.cycle': 'Cycle through other keys',
       's.k.cycleKeys': 'Keys, one per tap',
       's.k.cycleAdd': 'Add a key',
@@ -6234,6 +6239,8 @@
       's.k.edit': 'Editar atalho',
       's.k.label': 'Rótulo',
       's.k.labelHint': 'Texto mostrado na tecla',
+      's.k.hideLabel': 'Ocultar rótulo (somente ícone)',
+      's.k.hideLabelHint': 'A tecla mostra apenas o ícone no celular; o nome continua para leitores de tela e no editor.',
       's.k.genOnSave': '(gerado ao salvar)',
       's.k.whatItDoes': 'O que ele faz',
       's.k.runProgram': 'Executar um programa, arquivo ou endereço',
@@ -6537,6 +6544,8 @@
       's.k.longPress': 'Pressão longa executa',
       's.k.longPressNone': 'Nada (a pressão longa faz o mesmo que um toque)',
       's.k.longPressHint': 'Segure a tecla no telefone por meio segundo para executar esta outra tecla. Salve uma nova tecla primeiro para poder escolhê-la aqui.',
+      's.k.holdToActivate': 'Pressione e segure para ativar',
+      's.k.holdToActivateHint': 'Um toque não faz nada: segure a tecla no celular por meio segundo para executá-la. Substitui o toque longo.',
       'w.steam.turnOn': 'Conecte o Steam em Configurações › Geral',
       'w.steam.stale': 'Falha ao atualizar o Steam; mostrando dados antigos',
       'w.steam.onlineCount': '{online} online · {total} amigos',
@@ -14524,6 +14533,7 @@
 
   const PANEL = {
     'pt-BR': {
+      'No notifications match': 'No notifications match',
       'Nothing to send.': 'Nada para enviar.',
       'That message is too long (about 16 KB at most).': 'A mensagem é longa demais (no máximo cerca de 16 KB).',
       'That session id is not valid.': 'Esse id de sessão não é válido.',
@@ -15435,34 +15445,35 @@
   }
 
   const MEDIA_REMOTE_CATALOG = {
-    tr: ["Medya kaynaklarını göster", "Widget başlığını gizle"],
-    de: ["Medienquellen anzeigen", "Widget-Titel ausblenden"],
-    fr: ["Afficher les sources multimédias", "Masquer le titre du widget"],
-    es: ["Mostrar las fuentes multimedia", "Ocultar el título del widget"],
-    it: ["Mostra le sorgenti multimediali", "Nascondi il titolo del widget"],
-    pt: ["Mostrar fontes multimédia", "Ocultar o título do widget"],
-    "pt-BR": ["Mostrar fontes de mídia", "Ocultar o título do widget"],
-    ro: ["Afișează sursele media", "Ascunde titlul widgetului"],
-    nl: ["Mediabronnen tonen", "Widgettitel verbergen"],
-    pl: ["Pokaż źródła multimediów", "Ukryj tytuł widżetu"],
-    ru: ["Показывать источники медиа", "Скрывать заголовок виджета"],
-    el: ["Εμφάνιση πηγών πολυμέσων", "Απόκρυψη τίτλου γραφικού στοιχείου"],
-    vi: ["Hiện nguồn phương tiện", "Ẩn tiêu đề tiện ích"],
-    zh: ["显示媒体来源", "隐藏小组件标题"],
-    ja: ["メディアソースを表示", "ウィジェットのタイトルを非表示"],
-    ko: ["미디어 소스 표시", "위젯 제목 숨기기"],
-    id: ["Tampilkan sumber media", "Sembunyikan judul widget"],
-    th: ["แสดงแหล่งสื่อ", "ซ่อนชื่อวิดเจ็ต"],
-    uk: ["Показувати джерела медіа", "Приховувати заголовок віджета"],
-    hi: ["मीडिया स्रोत दिखाएँ", "विजेट का शीर्षक छिपाएँ"],
-    cs: ["Zobrazit zdroje médií", "Skrýt název widgetu"],
-    ar: ["إظهار مصادر الوسائط", "إخفاء عنوان الأداة"],
-    fa: ["نمایش منابع رسانه", "پنهان کردن عنوان ویجت"],
-    "zh-Hant": ["顯示媒體來源", "隱藏小工具標題"],
+    tr: ["Medya kaynaklarını göster", "Widget başlığını gizle", "Kapak görselini göster (internete bağlanabilir)"],
+    de: ["Medienquellen anzeigen", "Widget-Titel ausblenden", "Cover anzeigen (kann auf das Internet zugreifen)"],
+    fr: ["Afficher les sources multimédias", "Masquer le titre du widget", "Afficher la pochette (peut accéder à Internet)"],
+    es: ["Mostrar las fuentes multimedia", "Ocultar el título del widget", "Mostrar carátula (puede conectarse a Internet)"],
+    it: ["Mostra le sorgenti multimediali", "Nascondi il titolo del widget", "Mostra copertina (può accedere a Internet)"],
+    pt: ["Mostrar fontes multimédia", "Ocultar o título do widget", "Mostrar capa (pode aceder à Internet)"],
+    "pt-BR": ["Mostrar fontes de mídia", "Ocultar o título do widget", "Mostrar capa (pode acessar a internet)"],
+    ro: ["Afișează sursele media", "Ascunde titlul widgetului", "Afișează coperta (se poate conecta la internet)"],
+    nl: ["Mediabronnen tonen", "Widgettitel verbergen", "Albumhoes tonen (kan verbinding maken met internet)"],
+    pl: ["Pokaż źródła multimediów", "Ukryj tytuł widżetu", "Pokaż okładkę (może łączyć się z internetem)"],
+    ru: ["Показывать источники медиа", "Скрывать заголовок виджета", "Показывать обложку (возможен доступ к интернету)"],
+    el: ["Εμφάνιση πηγών πολυμέσων", "Απόκρυψη τίτλου γραφικού στοιχείου", "Εμφάνιση εξωφύλλου (ενδέχεται να συνδεθεί στο διαδίκτυο)"],
+    vi: ["Hiện nguồn phương tiện", "Ẩn tiêu đề tiện ích", "Hiện ảnh bìa (có thể truy cập Internet)"],
+    zh: ["显示媒体来源", "隐藏小组件标题", "显示封面（可能会联网）"],
+    ja: ["メディアソースを表示", "ウィジェットのタイトルを非表示", "カバー画像を表示（インターネットに接続する場合があります）"],
+    ko: ["미디어 소스 표시", "위젯 제목 숨기기", "커버 이미지 표시(인터넷에 연결될 수 있음)"],
+    id: ["Tampilkan sumber media", "Sembunyikan judul widget", "Tampilkan sampul (dapat mengakses internet)"],
+    th: ["แสดงแหล่งสื่อ", "ซ่อนชื่อวิดเจ็ต", "แสดงภาพปก (อาจเชื่อมต่ออินเทอร์เน็ต)"],
+    uk: ["Показувати джерела медіа", "Приховувати заголовок віджета", "Показувати обкладинку (можливий доступ до інтернету)"],
+    hi: ["मीडिया स्रोत दिखाएँ", "विजेट का शीर्षक छिपाएँ", "कवर दिखाएँ (इंटरनेट से कनेक्ट हो सकता है)"],
+    cs: ["Zobrazit zdroje médií", "Skrýt název widgetu", "Zobrazit obal (může se připojit k internetu)"],
+    ar: ["إظهار مصادر الوسائط", "إخفاء عنوان الأداة", "عرض صورة الغلاف (قد يتصل بالإنترنت)"],
+    fa: ["نمایش منابع رسانه", "پنهان کردن عنوان ویجت", "نمایش تصویر جلد (ممکن است به اینترنت وصل شود)"],
+    "zh-Hant": ["顯示媒體來源", "隱藏小工具標題", "顯示封面（可能會連線至網際網路）"],
   };
-  for (const [lang, [showSources, hideTitle]] of Object.entries(MEDIA_REMOTE_CATALOG)) {
+  for (const [lang, [showSources, hideTitle, showArtwork]] of Object.entries(MEDIA_REMOTE_CATALOG)) {
     if (!CATALOG[lang]) CATALOG[lang] = {};
-    Object.assign(CATALOG[lang], { 'Show media sources': showSources, 'Hide widget title': hideTitle });
+    Object.assign(CATALOG[lang], { 'Show media sources': showSources, 'Hide widget title': hideTitle,
+      'Show artwork (may go online)': showArtwork });
   }
 
   const CHART_CUSTOM_COLOR_CATALOG = {
@@ -16412,7 +16423,8 @@
       "Use sh, sz or bj for mainland China, hk for Hong Kong, and us for US stocks.": "Use sh, sz or bj for mainland China, hk for Hong Kong, and us for US stocks.",
       "Price colours": "Price colours",
       "Red on rise": "Red on rise",
-      "Green on rise": "Green on rise"
+      "Green on rise": "Green on rise",
+      "Names in the market's own language": "Names in the market's own language"
     },
     "tr": {
       "Some data may be stale": "Bazı veriler güncel olmayabilir",
@@ -16427,7 +16439,8 @@
       "Use sh, sz or bj for mainland China, hk for Hong Kong, and us for US stocks.": "Çin anakarası için sh, sz veya bj, Hong Kong için hk, ABD hisseleri için us önekini kullanın.",
       "Price colours": "Fiyat renkleri",
       "Red on rise": "Yükseliş kırmızı",
-      "Green on rise": "Yükseliş yeşil"
+      "Green on rise": "Yükseliş yeşil",
+      "Names in the market's own language": "Piyasanın kendi dilindeki adlar"
     },
     "de": {
       "Some data may be stale": "Einige Daten können veraltet sein",
@@ -16442,7 +16455,8 @@
       "Use sh, sz or bj for mainland China, hk for Hong Kong, and us for US stocks.": "Für Festlandchina sh, sz oder bj, für Hongkong hk und für US-Aktien us verwenden.",
       "Price colours": "Kursfarben",
       "Red on rise": "Rot bei Anstieg",
-      "Green on rise": "Grün bei Anstieg"
+      "Green on rise": "Grün bei Anstieg",
+      "Names in the market's own language": "Namen in der Sprache des Marktes"
     },
     "fr": {
       "Some data may be stale": "Certaines données peuvent être anciennes",
@@ -16457,7 +16471,8 @@
       "Use sh, sz or bj for mainland China, hk for Hong Kong, and us for US stocks.": "Utilisez sh, sz ou bj pour la Chine continentale, hk pour Hong Kong et us pour les actions américaines.",
       "Price colours": "Couleurs des cours",
       "Red on rise": "Rouge à la hausse",
-      "Green on rise": "Vert à la hausse"
+      "Green on rise": "Vert à la hausse",
+      "Names in the market's own language": "Noms dans la langue du marché"
     },
     "es": {
       "Some data may be stale": "Algunos datos pueden estar desactualizados",
@@ -16472,7 +16487,8 @@
       "Use sh, sz or bj for mainland China, hk for Hong Kong, and us for US stocks.": "Usa sh, sz o bj para China continental, hk para Hong Kong y us para acciones de Estados Unidos.",
       "Price colours": "Colores de cotización",
       "Red on rise": "Rojo al subir",
-      "Green on rise": "Verde al subir"
+      "Green on rise": "Verde al subir",
+      "Names in the market's own language": "Nombres en el idioma del mercado"
     },
     "it": {
       "Some data may be stale": "Alcuni dati potrebbero non essere aggiornati",
@@ -16487,7 +16503,8 @@
       "Use sh, sz or bj for mainland China, hk for Hong Kong, and us for US stocks.": "Usa sh, sz o bj per la Cina continentale, hk per Hong Kong e us per le azioni statunitensi.",
       "Price colours": "Colori delle quotazioni",
       "Red on rise": "Rosso in rialzo",
-      "Green on rise": "Verde in rialzo"
+      "Green on rise": "Verde in rialzo",
+      "Names in the market's own language": "Nomi nella lingua del mercato"
     },
     "pt": {
       "Some data may be stale": "Alguns dados podem estar desatualizados",
@@ -16502,7 +16519,8 @@
       "Use sh, sz or bj for mainland China, hk for Hong Kong, and us for US stocks.": "Use sh, sz ou bj para a China continental, hk para Hong Kong e us para ações dos EUA.",
       "Price colours": "Cores das cotações",
       "Red on rise": "Vermelho na subida",
-      "Green on rise": "Verde na subida"
+      "Green on rise": "Verde na subida",
+      "Names in the market's own language": "Nomes na língua do mercado"
     },
     "pt-BR": {
       "Some data may be stale": "Alguns dados podem estar desatualizados",
@@ -16517,7 +16535,8 @@
       "Use sh, sz or bj for mainland China, hk for Hong Kong, and us for US stocks.": "Use sh, sz ou bj para a China continental, hk para Hong Kong e us para ações dos EUA.",
       "Price colours": "Cores das cotações",
       "Red on rise": "Vermelho na alta",
-      "Green on rise": "Verde na alta"
+      "Green on rise": "Verde na alta",
+      "Names in the market's own language": "Nomes no idioma do mercado"
     },
     "nl": {
       "Some data may be stale": "Sommige gegevens zijn mogelijk verouderd",
@@ -16532,7 +16551,8 @@
       "Use sh, sz or bj for mainland China, hk for Hong Kong, and us for US stocks.": "Gebruik sh, sz of bj voor het Chinese vasteland, hk voor Hongkong en us voor Amerikaanse aandelen.",
       "Price colours": "Koerskleuren",
       "Red on rise": "Rood bij stijging",
-      "Green on rise": "Groen bij stijging"
+      "Green on rise": "Groen bij stijging",
+      "Names in the market's own language": "Namen in de taal van de markt"
     },
     "pl": {
       "Some data may be stale": "Niektóre dane mogą być nieaktualne",
@@ -16547,7 +16567,8 @@
       "Use sh, sz or bj for mainland China, hk for Hong Kong, and us for US stocks.": "Użyj sh, sz lub bj dla Chin kontynentalnych, hk dla Hongkongu i us dla akcji z USA.",
       "Price colours": "Kolory notowań",
       "Red on rise": "Czerwony przy wzroście",
-      "Green on rise": "Zielony przy wzroście"
+      "Green on rise": "Zielony przy wzroście",
+      "Names in the market's own language": "Nazwy w języku rynku"
     },
     "ru": {
       "Some data may be stale": "Некоторые данные могли устареть",
@@ -16562,7 +16583,8 @@
       "Use sh, sz or bj for mainland China, hk for Hong Kong, and us for US stocks.": "Используйте sh, sz или bj для материкового Китая, hk для Гонконга и us для акций США.",
       "Price colours": "Цвета котировок",
       "Red on rise": "Красный при росте",
-      "Green on rise": "Зелёный при росте"
+      "Green on rise": "Зелёный при росте",
+      "Names in the market's own language": "Названия на языке рынка"
     },
     "el": {
       "Some data may be stale": "Ορισμένα δεδομένα μπορεί να μην είναι ενημερωμένα",
@@ -16577,7 +16599,8 @@
       "Use sh, sz or bj for mainland China, hk for Hong Kong, and us for US stocks.": "Χρησιμοποιήστε sh, sz ή bj για την ηπειρωτική Κίνα, hk για το Χονγκ Κονγκ και us για τις ΗΠΑ.",
       "Price colours": "Χρώματα τιμών",
       "Red on rise": "Κόκκινο στην άνοδο",
-      "Green on rise": "Πράσινο στην άνοδο"
+      "Green on rise": "Πράσινο στην άνοδο",
+      "Names in the market's own language": "Ονόματα στη γλώσσα της αγοράς"
     },
     "vi": {
       "Some data may be stale": "Một số dữ liệu có thể đã cũ",
@@ -16592,7 +16615,8 @@
       "Use sh, sz or bj for mainland China, hk for Hong Kong, and us for US stocks.": "Dùng sh, sz hoặc bj cho Trung Quốc đại lục, hk cho Hồng Kông và us cho cổ phiếu Hoa Kỳ.",
       "Price colours": "Màu giá",
       "Red on rise": "Màu đỏ khi tăng",
-      "Green on rise": "Màu xanh lá khi tăng"
+      "Green on rise": "Màu xanh lá khi tăng",
+      "Names in the market's own language": "Tên theo ngôn ngữ của thị trường"
     },
     "zh": {
       "Some data may be stale": "部分数据可能已过时",
@@ -16607,7 +16631,8 @@
       "Use sh, sz or bj for mainland China, hk for Hong Kong, and us for US stocks.": "中国大陆用 sh、sz 或 bj，香港用 hk，美股用 us。",
       "Price colours": "涨跌颜色",
       "Red on rise": "红色表示上涨",
-      "Green on rise": "绿色表示上涨"
+      "Green on rise": "绿色表示上涨",
+      "Names in the market's own language": "以市场自己的语言显示名称"
     },
     "ja": {
       "Some data may be stale": "一部のデータが古い可能性があります",
@@ -16622,7 +16647,8 @@
       "Use sh, sz or bj for mainland China, hk for Hong Kong, and us for US stocks.": "中国本土は sh、sz、bj のいずれか、香港は hk、米国株は us を使います。",
       "Price colours": "株価の色",
       "Red on rise": "上昇を赤で表示",
-      "Green on rise": "上昇を緑で表示"
+      "Green on rise": "上昇を緑で表示",
+      "Names in the market's own language": "市場独自の言語での名称"
     },
     "ko": {
       "Some data may be stale": "일부 데이터가 오래되었을 수 있습니다",
@@ -16637,7 +16663,8 @@
       "Use sh, sz or bj for mainland China, hk for Hong Kong, and us for US stocks.": "중국 본토는 sh, sz 또는 bj, 홍콩은 hk, 미국 주식은 us를 사용하세요.",
       "Price colours": "시세 색상",
       "Red on rise": "상승은 빨간색",
-      "Green on rise": "상승은 초록색"
+      "Green on rise": "상승은 초록색",
+      "Names in the market's own language": "시장의 자체 언어 이름"
     },
     "id": {
       "Some data may be stale": "Sebagian data mungkin sudah kedaluwarsa",
@@ -16652,7 +16679,8 @@
       "Use sh, sz or bj for mainland China, hk for Hong Kong, and us for US stocks.": "Gunakan sh, sz atau bj untuk Tiongkok daratan, hk untuk Hong Kong, dan us untuk saham AS.",
       "Price colours": "Warna harga",
       "Red on rise": "Merah saat naik",
-      "Green on rise": "Hijau saat naik"
+      "Green on rise": "Hijau saat naik",
+      "Names in the market's own language": "Nama dalam bahasa pasar"
     },
     "th": {
       "Some data may be stale": "ข้อมูลบางส่วนอาจไม่เป็นปัจจุบัน",
@@ -16667,7 +16695,8 @@
       "Use sh, sz or bj for mainland China, hk for Hong Kong, and us for US stocks.": "ใช้ sh, sz หรือ bj สำหรับจีนแผ่นดินใหญ่ ใช้ hk สำหรับฮ่องกง และ us สำหรับหุ้นสหรัฐฯ",
       "Price colours": "สีของราคา",
       "Red on rise": "ราคาขึ้นใช้สีแดง",
-      "Green on rise": "ราคาขึ้นใช้สีเขียว"
+      "Green on rise": "ราคาขึ้นใช้สีเขียว",
+      "Names in the market's own language": "ชื่อในภาษาของตลาด"
     },
     "uk": {
       "Some data may be stale": "Деякі дані могли застаріти",
@@ -16682,7 +16711,8 @@
       "Use sh, sz or bj for mainland China, hk for Hong Kong, and us for US stocks.": "Використовуйте sh, sz або bj для материкового Китаю, hk для Гонконгу та us для акцій США.",
       "Price colours": "Кольори котирувань",
       "Red on rise": "Червоний при зростанні",
-      "Green on rise": "Зелений при зростанні"
+      "Green on rise": "Зелений при зростанні",
+      "Names in the market's own language": "Назви мовою ринку"
     },
     "hi": {
       "Some data may be stale": "कुछ डेटा पुराना हो सकता है",
@@ -16697,7 +16727,8 @@
       "Use sh, sz or bj for mainland China, hk for Hong Kong, and us for US stocks.": "मुख्यभूमि चीन के लिए sh, sz या bj, हांगकांग के लिए hk और अमेरिकी शेयरों के लिए us इस्तेमाल करें।",
       "Price colours": "भाव के रंग",
       "Red on rise": "बढ़त के लिए लाल",
-      "Green on rise": "बढ़त के लिए हरा"
+      "Green on rise": "बढ़त के लिए हरा",
+      "Names in the market's own language": "बाज़ार की अपनी भाषा में नाम"
     },
     "cs": {
       "Some data may be stale": "Některé údaje mohou být zastaralé",
@@ -16712,7 +16743,8 @@
       "Use sh, sz or bj for mainland China, hk for Hong Kong, and us for US stocks.": "Použijte sh, sz nebo bj pro pevninskou Čínu, hk pro Hongkong a us pro americké akcie.",
       "Price colours": "Barvy kurzů",
       "Red on rise": "Červená při růstu",
-      "Green on rise": "Zelená při růstu"
+      "Green on rise": "Zelená při růstu",
+      "Names in the market's own language": "Názvy v jazyce trhu"
     },
     "ro": {
       "Some data may be stale": "Unele date pot fi învechite",
@@ -16727,7 +16759,8 @@
       "Use sh, sz or bj for mainland China, hk for Hong Kong, and us for US stocks.": "Folosește sh, sz sau bj pentru China continentală, hk pentru Hong Kong și us pentru acțiunile din SUA.",
       "Price colours": "Culorile cotațiilor",
       "Red on rise": "Roșu la creștere",
-      "Green on rise": "Verde la creștere"
+      "Green on rise": "Verde la creștere",
+      "Names in the market's own language": "Nume în limba pieței"
     },
     "ar": {
       "Some data may be stale": "قد تكون بعض البيانات قديمة",
@@ -16742,7 +16775,8 @@
       "Use sh, sz or bj for mainland China, hk for Hong Kong, and us for US stocks.": "استخدم sh أو sz أو bj للبر الصيني، وhk لهونغ كونغ، وus للأسهم الأمريكية.",
       "Price colours": "ألوان الأسعار",
       "Red on rise": "الأحمر للارتفاع",
-      "Green on rise": "الأخضر للارتفاع"
+      "Green on rise": "الأخضر للارتفاع",
+      "Names in the market's own language": "الأسماء بلغة السوق"
     },
     "fa": {
       "Some data may be stale": "برخی داده‌ها ممکن است به‌روز نباشد",
@@ -16757,7 +16791,8 @@
       "Use sh, sz or bj for mainland China, hk for Hong Kong, and us for US stocks.": "برای چین از sh، sz یا bj، برای هنگ‌کنگ از hk و برای سهام آمریکا از us استفاده کنید.",
       "Price colours": "رنگ قیمت‌ها",
       "Red on rise": "قرمز برای افزایش",
-      "Green on rise": "سبز برای افزایش"
+      "Green on rise": "سبز برای افزایش",
+      "Names in the market's own language": "نام‌ها به زبان بازار"
     },
     "zh-Hant": {
       "Some data may be stale": "部分資料可能已過時",
@@ -16772,7 +16807,8 @@
       "Use sh, sz or bj for mainland China, hk for Hong Kong, and us for US stocks.": "中國大陸用 sh、sz 或 bj，香港用 hk，美股用 us。",
       "Price colours": "漲跌色彩",
       "Red on rise": "紅色表示上漲",
-      "Green on rise": "綠色表示上漲"
+      "Green on rise": "綠色表示上漲",
+      "Names in the market's own language": "以市場自己的語言顯示名稱"
     }
   };
   for (const [lang, entries] of Object.entries(STOCK_CATALOG)) {
@@ -17237,6 +17273,41 @@
     if (lang === 'en') continue;
     if (!PANEL[lang]) PANEL[lang] = {};
     PANEL[lang]['WorkBuddy activity today'] = label;
+  }
+  // The GitHub filter chips' new panel literals (the panel keeps them by their English text): a
+  // chip's count can cover more than its list shows, and the hint says so instead of an empty
+  // list. Every language that has a PANEL table carries all three words (panel-strings.spec.js).
+  const GITHUB_FILTER_PANEL = {
+    tr: ['Tümü', '{n} GitHub\'da, bu listede değil', 'İlk {n} bildirim'],
+    de: ['Alle', '{n} auf GitHub, nicht in dieser Liste', 'Die ersten {n} Benachrichtigungen'],
+    fr: ['Tout', '{n} sur GitHub, pas dans cette liste', 'Les {n} premières notifications'],
+    es: ['Todos', '{n} en GitHub, no en esta lista', 'Las primeras {n} notificaciones'],
+    it: ['Tutti', '{n} su GitHub, non in questo elenco', 'Le prime {n} notifiche'],
+    pt: ['Todos', '{n} no GitHub, não nesta lista', 'As primeiras {n} notificações'],
+    'pt-BR': ['Todos', '{n} no GitHub, não nesta lista', 'As primeiras {n} notificações'],
+    ro: ['Toate', '{n} pe GitHub, nu în această listă', 'Primele {n} notificări'],
+    nl: ['Alles', '{n} op GitHub, niet in deze lijst', 'De eerste {n} meldingen'],
+    pl: ['Wszystko', '{n} na GitHubie, nie na tej liście', 'Pierwsze {n} powiadomień'],
+    ru: ['Все', '{n} на GitHub, не в этом списке', 'Первые {n} уведомлений'],
+    el: ['Όλα', '{n} στο GitHub, όχι σε αυτή τη λίστα', 'Οι πρώτες {n} ειδοποιήσεις'],
+    vi: ['Tất cả', '{n} trên GitHub, không có trong danh sách này', '{n} thông báo đầu tiên'],
+    zh: ['全部', '{n} 个在 GitHub，不在此列表中', '前 {n} 条通知'],
+    ja: ['すべて', '{n} 件がGitHubにあります（この一覧外）', '先頭の{n}件の通知'],
+    ko: ['전체', '{n}개가 GitHub에 있음(이 목록에는 없음)', '처음 {n}개의 알림'],
+    id: ['Semua', '{n} di GitHub, tidak di daftar ini', '{n} notifikasi pertama'],
+    th: ['ทั้งหมด', '{n} รายการบน GitHub ไม่อยู่ในรายการนี้', '{n} การแจ้งเตือนแรก'],
+    uk: ['Усі', '{n} на GitHub, немає в цьому списку', 'Перші {n} повідомлень'],
+    hi: ['सभी', '{n} GitHub पर, इस सूची में नहीं', 'पहली {n} सूचनाएँ'],
+    cs: ['Vše', '{n} na GitHubu, není v tomto seznamu', 'Prvních {n} upozornění'],
+    ar: ['الكل', '{n} على GitHub، ليس في هذه القائمة', 'أول {n} إشعارًا'],
+    fa: ['همه', '{n} در GitHub، نه در این فهرست', 'اولین {n} اعلان'],
+    'zh-Hant': ['全部', '{n} 個在 GitHub，不在此清單中', '前 {n} 則通知'],
+  };
+  for (const [lang, [all, notInList, firstNotes]] of Object.entries(GITHUB_FILTER_PANEL)) {
+    if (lang === 'en') continue; // tp() falls back to the literal itself, and PANEL has no en table
+    if (!PANEL[lang]) PANEL[lang] = {};
+    Object.assign(PANEL[lang], { 'All': all, '{n} on GitHub, not in this list': notInList,
+      'First {n} notifications': firstNotes });
   }
   const GUBA_CATALOG = {
     "en": {
@@ -18602,6 +18673,439 @@
     });
   }
 
+  // Emergency mute toggle and icon-only options (#2830)
+  const PANIC_MUTE_CATALOG = {
+    tr: ["Sesi kapatan ve geri açan tek düğme", "Metin yerine hoparlör simgesi"],
+    de: ["Eine Taste zum Stummschalten und Wiederherstellen", "Lautsprechersymbol statt Text"],
+    fr: ["Un seul bouton pour couper et rétablir", "Icône de haut-parleur au lieu du texte"],
+    es: ["Un solo botón para silenciar y restaurar", "Icono de altavoz en lugar del texto"],
+    it: ["Un solo pulsante per disattivare e ripristinare", "Icona dell'altoparlante al posto del testo"],
+    pt: ["Um botão que silencia e restaura", "Ícone de altifalante em vez do texto"],
+    "pt-BR": ["Um botão que silencia e restaura", "Ícone de alto-falante em vez do texto"],
+    ro: ["Un buton care oprește și restabilește sunetul", "Pictogramă de difuzor în loc de text"],
+    nl: ["Eén knop om te dempen en te herstellen", "Luidsprekerpictogram in plaats van tekst"],
+    pl: ["Jeden przycisk do wyciszania i przywracania", "Ikona głośnika zamiast tekstu"],
+    ru: ["Одна кнопка для выключения и восстановления звука", "Значок динамика вместо текста"],
+    el: ["Ένα κουμπί για σίγαση και επαναφορά", "Εικονίδιο ηχείου αντί για κείμενο"],
+    vi: ["Một nút vừa tắt tiếng vừa khôi phục", "Biểu tượng loa thay cho văn bản"],
+    zh: ["一个按钮同时静音和恢复", "用扬声器图标代替文字"],
+    ja: ["ミュートと復元を1つのボタンで行う", "テキストの代わりにスピーカーアイコンを表示"],
+    ko: ["음소거와 복원을 하나의 버튼으로", "텍스트 대신 스피커 아이콘"],
+    id: ["Satu tombol untuk membisukan dan memulihkan", "Ikon speaker sebagai ganti teks"],
+    th: ["ปุ่มเดียวสำหรับปิดเสียงและคืนค่า", "ไอคอนลำโพงแทนข้อความ"],
+    uk: ["Одна кнопка для вимкнення та відновлення звуку", "Значок динаміка замість тексту"],
+    hi: ["म्यूट और रीस्टोर करने वाला एक बटन", "टेक्स्ट के बजाय स्पीकर आइकन"],
+    cs: ["Jedno tlačítko pro ztlumení a obnovení", "Ikona reproduktoru místo textu"],
+    ar: ["زر واحد للكتم والاستعادة", "أيقونة مكبر الصوت بدلًا من النص"],
+    fa: ["یک دکمه برای بی‌صدا کردن و بازگردانی", "نماد بلندگو به‌جای متن"],
+    "zh-Hant": ["一個按鈕同時靜音與恢復", "以喇叭圖示取代文字"],
+  };
+  for (const [lang, [toggleLabel, iconOnlyLabel]] of Object.entries(PANIC_MUTE_CATALOG)) {
+    CATALOG[lang] = Object.assign(CATALOG[lang] || {}, {
+      "One button that mutes and restores": toggleLabel,
+      "Speaker icon instead of the text": iconOnlyLabel,
+    });
+  }
+  const PANIC_MUTE_PANEL = {
+    tr: "Ses ve mikrofonları aç",
+    de: "Audio + Mikrofone wieder einschalten",
+    fr: "Réactiver audio + microphones",
+    es: "Reactivar audio + micrófonos",
+    it: "Riattiva audio + microfoni",
+    pt: "Reativar áudio + microfones",
+    "pt-BR": "Reativar áudio + microfones",
+    ro: "Reactivează sunetul + microfoanele",
+    nl: "Geluid + microfoons inschakelen",
+    pl: "Włącz dźwięk + mikrofony",
+    ru: "Включить звук и микрофоны",
+    el: "Ενεργοποίηση ήχου + μικροφώνων",
+    vi: "Bật lại âm thanh + micrô",
+    zh: "取消静音（音频 + 麦克风）",
+    ja: "オーディオとマイクのミュートを解除",
+    ko: "오디오 + 마이크 음소거 해제",
+    id: "Aktifkan kembali audio + mikrofon",
+    th: "เปิดเสียงและไมโครโฟนอีกครั้ง",
+    uk: "Увімкнути звук і мікрофони",
+    hi: "ऑडियो + माइक्रोफ़ोन अनम्यूट करें",
+    cs: "Zapnout zvuk + mikrofony",
+    ar: "إلغاء كتم الصوت + الميكروفونات",
+    fa: "باز کردن صدا + میکروفون‌ها",
+    "zh-Hant": "取消靜音（音訊 + 麥克風）",
+  };
+  for (const [lang, label] of Object.entries(PANIC_MUTE_PANEL)) {
+    if (!PANEL[lang]) PANEL[lang] = {};
+    PANEL[lang]["Unmute audio + microphones"] = label;
+  }
+  const PANIC_ON_PANEL = {
+    tr: {
+      "A microphone could not be muted; retrying": "Bir mikrofon sessize alınamadı; yeniden deneniyor",
+      "No audio device muted by PhoneBox to unmute": "PhoneBox tarafından sessize alınmış açılacak ses cihazı yok",
+      "Audio and microphones could not be unmuted": "Ses ve mikrofonlar açılamadı",
+      "An output could not be unmuted": "Bir çıkışın sesi açılamadı",
+      "Audio and microphones unmuted": "Ses ve mikrofonlar açıldı",
+      "Audio unmuted": "Ses açıldı",
+    },
+    de: {
+      "A microphone could not be muted; retrying": "Ein Mikrofon konnte nicht stummgeschaltet werden; erneuter Versuch",
+      "No audio device muted by PhoneBox to unmute": "Kein von PhoneBox stummgeschaltetes Audiogerät zum Einschalten",
+      "Audio and microphones could not be unmuted": "Audio und Mikrofone konnten nicht wieder eingeschaltet werden",
+      "An output could not be unmuted": "Ein Ausgang konnte nicht wieder eingeschaltet werden",
+      "Audio and microphones unmuted": "Audio und Mikrofone wieder eingeschaltet",
+      "Audio unmuted": "Audio wieder eingeschaltet",
+    },
+    fr: {
+      "A microphone could not be muted; retrying": "Un microphone n'a pas pu être coupé ; nouvelle tentative",
+      "No audio device muted by PhoneBox to unmute": "Aucun périphérique audio coupé par PhoneBox à réactiver",
+      "Audio and microphones could not be unmuted": "L'audio et les microphones n'ont pas pu être réactivés",
+      "An output could not be unmuted": "Une sortie n'a pas pu être réactivée",
+      "Audio and microphones unmuted": "Audio et microphones réactivés",
+      "Audio unmuted": "Audio réactivé",
+    },
+    es: {
+      "A microphone could not be muted; retrying": "No se pudo silenciar un micrófono; reintentando",
+      "No audio device muted by PhoneBox to unmute": "No hay ningún dispositivo de audio silenciado por PhoneBox para activar",
+      "Audio and microphones could not be unmuted": "No se pudieron reactivar el audio y los micrófonos",
+      "An output could not be unmuted": "No se pudo reactivar una salida",
+      "Audio and microphones unmuted": "Audio y micrófonos reactivados",
+      "Audio unmuted": "Audio reactivado",
+    },
+    it: {
+      "A microphone could not be muted; retrying": "Impossibile disattivare un microfono; nuovo tentativo",
+      "No audio device muted by PhoneBox to unmute": "Nessun dispositivo audio disattivato da PhoneBox da riattivare",
+      "Audio and microphones could not be unmuted": "Impossibile riattivare audio e microfoni",
+      "An output could not be unmuted": "Impossibile riattivare un'uscita",
+      "Audio and microphones unmuted": "Audio e microfoni riattivati",
+      "Audio unmuted": "Audio riattivato",
+    },
+    pt: {
+      "A microphone could not be muted; retrying": "Não foi possível silenciar um microfone; a tentar novamente",
+      "No audio device muted by PhoneBox to unmute": "Nenhum dispositivo de áudio silenciado pelo PhoneBox para reativar",
+      "Audio and microphones could not be unmuted": "Não foi possível reativar o áudio e os microfones",
+      "An output could not be unmuted": "Não foi possível reativar uma saída",
+      "Audio and microphones unmuted": "Áudio e microfones reativados",
+      "Audio unmuted": "Áudio reativado",
+    },
+    "pt-BR": {
+      "A microphone could not be muted; retrying": "Não foi possível silenciar um microfone; tentando novamente",
+      "No audio device muted by PhoneBox to unmute": "Nenhum dispositivo de áudio silenciado pelo PhoneBox para reativar",
+      "Audio and microphones could not be unmuted": "Não foi possível reativar o áudio e os microfones",
+      "An output could not be unmuted": "Não foi possível reativar uma saída",
+      "Audio and microphones unmuted": "Áudio e microfones reativados",
+      "Audio unmuted": "Áudio reativado",
+    },
+    ro: {
+      "A microphone could not be muted; retrying": "Un microfon nu a putut fi dezactivat; se reîncearcă",
+      "No audio device muted by PhoneBox to unmute": "Niciun dispozitiv audio oprit de PhoneBox de reactivat",
+      "Audio and microphones could not be unmuted": "Sunetul și microfoanele nu au putut fi reactivate",
+      "An output could not be unmuted": "O ieșire nu a putut fi reactivată",
+      "Audio and microphones unmuted": "Sunet și microfoane reactivate",
+      "Audio unmuted": "Sunet reactivat",
+    },
+    nl: {
+      "A microphone could not be muted; retrying": "Een microfoon kon niet worden gedempt; opnieuw proberen",
+      "No audio device muted by PhoneBox to unmute": "Geen door PhoneBox gedempt audioapparaat om in te schakelen",
+      "Audio and microphones could not be unmuted": "Geluid en microfoons konden niet worden ingeschakeld",
+      "An output could not be unmuted": "Een uitgang kon niet worden ingeschakeld",
+      "Audio and microphones unmuted": "Geluid en microfoons ingeschakeld",
+      "Audio unmuted": "Geluid ingeschakeld",
+    },
+    pl: {
+      "A microphone could not be muted; retrying": "Nie udało się wyciszyć mikrofonu; ponawianie",
+      "No audio device muted by PhoneBox to unmute": "Brak urządzenia audio wyciszonego przez PhoneBox do włączenia",
+      "Audio and microphones could not be unmuted": "Nie udało się włączyć dźwięku i mikrofonów",
+      "An output could not be unmuted": "Nie udało się włączyć wyjścia",
+      "Audio and microphones unmuted": "Dźwięk i mikrofony włączone",
+      "Audio unmuted": "Dźwięk włączony",
+    },
+    ru: {
+      "A microphone could not be muted; retrying": "Не удалось выключить микрофон; повторная попытка",
+      "No audio device muted by PhoneBox to unmute": "Нет аудиоустройства, выключенного PhoneBox, чтобы включить",
+      "Audio and microphones could not be unmuted": "Не удалось включить звук и микрофоны",
+      "An output could not be unmuted": "Не удалось включить выход",
+      "Audio and microphones unmuted": "Звук и микрофоны включены",
+      "Audio unmuted": "Звук включён",
+    },
+    el: {
+      "A microphone could not be muted; retrying": "Δεν ήταν δυνατή η σίγαση ενός μικροφώνου· επανάληψη",
+      "No audio device muted by PhoneBox to unmute": "Δεν υπάρχει συσκευή ήχου σε σίγαση από το PhoneBox για ενεργοποίηση",
+      "Audio and microphones could not be unmuted": "Δεν ήταν δυνατή η ενεργοποίηση ήχου και μικροφώνων",
+      "An output could not be unmuted": "Δεν ήταν δυνατή η ενεργοποίηση μιας εξόδου",
+      "Audio and microphones unmuted": "Ο ήχος και τα μικρόφωνα ενεργοποιήθηκαν",
+      "Audio unmuted": "Ο ήχος ενεργοποιήθηκε",
+    },
+    vi: {
+      "A microphone could not be muted; retrying": "Không thể tắt tiếng một micrô; đang thử lại",
+      "No audio device muted by PhoneBox to unmute": "Không có thiết bị âm thanh nào do PhoneBox tắt tiếng để bật lại",
+      "Audio and microphones could not be unmuted": "Không thể bật lại âm thanh và micrô",
+      "An output could not be unmuted": "Không thể bật lại một đầu ra",
+      "Audio and microphones unmuted": "Đã bật lại âm thanh và micrô",
+      "Audio unmuted": "Đã bật lại âm thanh",
+    },
+    zh: {
+      "A microphone could not be muted; retrying": "无法静音麦克风；正在重试",
+      "No audio device muted by PhoneBox to unmute": "没有由 PhoneBox 静音的音频设备可取消静音",
+      "Audio and microphones could not be unmuted": "无法取消音频和麦克风静音",
+      "An output could not be unmuted": "无法取消一个输出设备的静音",
+      "Audio and microphones unmuted": "已取消音频和麦克风静音",
+      "Audio unmuted": "已取消音频静音",
+    },
+    ja: {
+      "A microphone could not be muted; retrying": "マイクをミュートできませんでした。再試行中",
+      "No audio device muted by PhoneBox to unmute": "PhoneBox がミュートしたオーディオデバイスはありません",
+      "Audio and microphones could not be unmuted": "オーディオとマイクのミュートを解除できませんでした",
+      "An output could not be unmuted": "出力のミュートを解除できませんでした",
+      "Audio and microphones unmuted": "オーディオとマイクのミュートを解除しました",
+      "Audio unmuted": "オーディオのミュートを解除しました",
+    },
+    ko: {
+      "A microphone could not be muted; retrying": "마이크를 음소거할 수 없습니다. 다시 시도 중",
+      "No audio device muted by PhoneBox to unmute": "PhoneBox가 음소거한 오디오 장치가 없습니다",
+      "Audio and microphones could not be unmuted": "오디오와 마이크의 음소거를 해제할 수 없습니다",
+      "An output could not be unmuted": "출력의 음소거를 해제할 수 없습니다",
+      "Audio and microphones unmuted": "오디오와 마이크의 음소거를 해제했습니다",
+      "Audio unmuted": "오디오의 음소거를 해제했습니다",
+    },
+    id: {
+      "A microphone could not be muted; retrying": "Mikrofon tidak dapat dibisukan; mencoba lagi",
+      "No audio device muted by PhoneBox to unmute": "Tidak ada perangkat audio yang dibisukan PhoneBox untuk diaktifkan",
+      "Audio and microphones could not be unmuted": "Audio dan mikrofon tidak dapat diaktifkan kembali",
+      "An output could not be unmuted": "Satu output tidak dapat diaktifkan kembali",
+      "Audio and microphones unmuted": "Audio dan mikrofon diaktifkan kembali",
+      "Audio unmuted": "Audio diaktifkan kembali",
+    },
+    th: {
+      "A microphone could not be muted; retrying": "ไม่สามารถปิดเสียงไมโครโฟนได้ กำลังลองอีกครั้ง",
+      "No audio device muted by PhoneBox to unmute": "ไม่มีอุปกรณ์เสียงที่ PhoneBox ปิดเสียงไว้ให้เปิดอีกครั้ง",
+      "Audio and microphones could not be unmuted": "ไม่สามารถเปิดเสียงและไมโครโฟนได้",
+      "An output could not be unmuted": "ไม่สามารถเปิดเสียงเอาต์พุตได้",
+      "Audio and microphones unmuted": "เปิดเสียงและไมโครโฟนแล้ว",
+      "Audio unmuted": "เปิดเสียงแล้ว",
+    },
+    uk: {
+      "A microphone could not be muted; retrying": "Не вдалося вимкнути мікрофон; повторна спроба",
+      "No audio device muted by PhoneBox to unmute": "Немає аудіопристрою, вимкненого PhoneBox, щоб увімкнути",
+      "Audio and microphones could not be unmuted": "Не вдалося увімкнути звук і мікрофони",
+      "An output could not be unmuted": "Не вдалося увімкнути вихід",
+      "Audio and microphones unmuted": "Звук і мікрофони увімкнено",
+      "Audio unmuted": "Звук увімкнено",
+    },
+    hi: {
+      "A microphone could not be muted; retrying": "एक माइक्रोफ़ोन म्यूट नहीं किया जा सका; पुनः प्रयास हो रहा है",
+      "No audio device muted by PhoneBox to unmute": "अनम्यूट करने के लिए PhoneBox द्वारा म्यूट किया गया कोई ऑडियो डिवाइस नहीं है",
+      "Audio and microphones could not be unmuted": "ऑडियो और माइक्रोफ़ोन अनम्यूट नहीं किए जा सके",
+      "An output could not be unmuted": "एक आउटपुट अनम्यूट नहीं किया जा सका",
+      "Audio and microphones unmuted": "ऑडियो और माइक्रोफ़ोन अनम्यूट हो गए",
+      "Audio unmuted": "ऑडियो अनम्यूट हो गया",
+    },
+    cs: {
+      "A microphone could not be muted; retrying": "Mikrofon se nepodařilo ztlumit; zkouší se znovu",
+      "No audio device muted by PhoneBox to unmute": "Žádné zvukové zařízení ztlumené PhoneBoxem k zapnutí",
+      "Audio and microphones could not be unmuted": "Zvuk a mikrofony se nepodařilo zapnout",
+      "An output could not be unmuted": "Výstup se nepodařilo zapnout",
+      "Audio and microphones unmuted": "Zvuk a mikrofony zapnuty",
+      "Audio unmuted": "Zvuk zapnut",
+    },
+    ar: {
+      "A microphone could not be muted; retrying": "تعذّر كتم أحد الميكروفونات؛ جارٍ إعادة المحاولة",
+      "No audio device muted by PhoneBox to unmute": "لا يوجد جهاز صوت كتمه PhoneBox لإلغاء كتمه",
+      "Audio and microphones could not be unmuted": "تعذّر إلغاء كتم الصوت والميكروفونات",
+      "An output could not be unmuted": "تعذّر إلغاء كتم أحد المخارج",
+      "Audio and microphones unmuted": "أُلغي كتم الصوت والميكروفونات",
+      "Audio unmuted": "أُلغي كتم الصوت",
+    },
+    fa: {
+      "A microphone could not be muted; retrying": "بی‌صدا کردن یک میکروفون انجام نشد؛ در حال تلاش دوباره",
+      "No audio device muted by PhoneBox to unmute": "دستگاه صوتی‌ای که PhoneBox بی‌صدا کرده باشد برای وصل کردن نیست",
+      "Audio and microphones could not be unmuted": "وصل کردن صدا و میکروفون‌ها انجام نشد",
+      "An output could not be unmuted": "وصل کردن یک خروجی انجام نشد",
+      "Audio and microphones unmuted": "صدا و میکروفون‌ها وصل شد",
+      "Audio unmuted": "صدا وصل شد",
+    },
+    "zh-Hant": {
+      "A microphone could not be muted; retrying": "無法靜音麥克風；正在重試",
+      "No audio device muted by PhoneBox to unmute": "沒有由 PhoneBox 靜音的音訊裝置可取消靜音",
+      "Audio and microphones could not be unmuted": "無法取消音訊和麥克風靜音",
+      "An output could not be unmuted": "無法取消一個輸出裝置的靜音",
+      "Audio and microphones unmuted": "已取消音訊和麥克風靜音",
+      "Audio unmuted": "已取消音訊靜音",
+    },
+  };
+  for (const [lang, entries] of Object.entries(PANIC_ON_PANEL)) {
+    PANEL[lang] = Object.assign(PANEL[lang] || {}, entries);
+  }
+
+  // Pomodoro: start and pause by clicking the remaining time (#2832)
+  const POMO_CLICK_TIME_CATALOG = {
+    tr: "Süreye tıklayarak başlat ve duraklat",
+    de: "Durch Klicken auf die Zeit starten und pausieren",
+    fr: "Démarrer et mettre en pause en cliquant sur le temps",
+    es: "Iniciar y pausar al pulsar el tiempo",
+    it: "Avvia e metti in pausa facendo clic sul tempo",
+    pt: "Iniciar e pausar clicando no tempo",
+    "pt-BR": "Iniciar e pausar clicando no tempo",
+    ro: "Pornește și pune pe pauză făcând clic pe timp",
+    nl: "Starten en pauzeren door op de tijd te klikken",
+    pl: "Uruchamiaj i wstrzymuj kliknięciem czasu",
+    ru: "Запускать и ставить на паузу нажатием на время",
+    el: "Έναρξη και παύση κάνοντας κλικ στον χρόνο",
+    vi: "Bắt đầu và tạm dừng bằng cách nhấn vào thời gian",
+    zh: "点击时间以开始和暂停",
+    ja: "時間をクリックして開始・一時停止",
+    ko: "시간을 클릭하여 시작 및 일시 중지",
+    id: "Mulai dan jeda dengan mengklik waktu",
+    th: "เริ่มและหยุดชั่วคราวด้วยการแตะที่เวลา",
+    uk: "Запускати та ставити на паузу натисканням на час",
+    hi: "समय पर क्लिक करके शुरू करें और रोकें",
+    cs: "Spustit a pozastavit kliknutím na čas",
+    ar: "ابدأ وأوقف مؤقتًا بالنقر على الوقت",
+    fa: "شروع و مکث با کلیک روی زمان",
+    "zh-Hant": "點擊時間以開始和暫停",
+  };
+  for (const [lang, label] of Object.entries(POMO_CLICK_TIME_CATALOG)) {
+    CATALOG[lang] = Object.assign(CATALOG[lang] || {}, {
+      "Start and pause by clicking the time": label,
+    });
+  }
+
+  // Ensure every PANEL language has a fallback for new tp() literals
+  for (const lang of Object.keys(PANEL)) {
+    if (!("No notifications match" in PANEL[lang])) {
+      PANEL[lang]["No notifications match"] = "No notifications match";
+    }
+  }
+
+  for (const [lang, label] of Object.entries({
+    "tr": "VİDEO",
+    "de": "VIDEO",
+    "fr": "VIDÉO",
+    "es": "VÍDEO",
+    "it": "VIDEO",
+    "pt": "VÍDEO",
+    "pt-BR": "VÍDEO",
+    "ro": "VIDEO",
+    "nl": "VIDEO",
+    "pl": "WIDEO",
+    "ru": "ВИДЕО",
+    "el": "ΒΙΝΤΕΟ",
+    "vi": "VIDEO",
+    "zh": "视频",
+    "ja": "動画",
+    "ko": "동영상",
+    "id": "VIDEO",
+    "th": "วิดีโอ",
+    "uk": "ВІДЕО",
+    "hi": "वीडियो",
+    "cs": "VIDEO",
+    "ar": "فيديو",
+    "fa": "ویدیو",
+    "zh-Hant": "影片",
+  })) PANEL[lang]["VIDEO"] = label;
+  for (const [lang, label] of Object.entries({
+    "tr": "Video modu (video oynarken 16:9 çerçeve ve ±10 sn atlama düğmeleri; Linux ve macOS'ta oynatıcının bildirdiklerine bağlıdır)",
+    "de": "Videomodus (16:9-Rahmen und ±10-s-Sprungtasten bei Videos; unter Linux und macOS abhängig von den Angaben des Players)",
+    "fr": "Mode vidéo (cadre 16:9 et boutons ±10 s lors d'une vidéo ; sous Linux et macOS, dépend de ce que signale le lecteur)",
+    "es": "Modo de vídeo (marco 16:9 y botones ±10 s al reproducir vídeo; en Linux y macOS depende de lo que informe el reproductor)",
+    "it": "Modalità video (riquadro 16:9 e pulsanti ±10 s durante i video; su Linux e macOS dipende da ciò che comunica il lettore)",
+    "pt": "Modo de vídeo (moldura 16:9 e botões ±10 s ao reproduzir vídeo; em Linux e macOS depende do que o leitor informa)",
+    "pt-BR": "Modo de vídeo (quadro 16:9 e botões ±10 s ao reproduzir vídeo; no Linux e macOS depende do que o player informa)",
+    "ro": "Mod video (cadru 16:9 și butoane ±10 s la redarea video; pe Linux și macOS depinde de ce raportează playerul)",
+    "nl": "Videomodus (16:9-kader en ±10 s-sprongknoppen bij video; op Linux en macOS afhankelijk van wat de speler meldt)",
+    "pl": "Tryb wideo (ramka 16:9 i przyciski ±10 s podczas wideo; w Linux i macOS zależy od tego, co zgłasza odtwarzacz)",
+    "ru": "Видеорежим (кадр 16:9 и кнопки ±10 с при видео; на Linux и macOS зависит от данных плеера)",
+    "el": "Λειτουργία βίντεο (πλαίσιο 16:9 και κουμπιά ±10 δ. σε βίντεο· σε Linux και macOS εξαρτάται από όσα αναφέρει το πρόγραμμα)",
+    "vi": "Chế độ video (khung 16:9 và nút tua ±10 giây khi phát video; trên Linux và macOS tùy thuộc thông tin trình phát cung cấp)",
+    "zh": "视频模式（播放视频时显示 16:9 画面和 ±10 秒快进/快退；在 Linux 和 macOS 上取决于播放器上报的信息）",
+    "ja": "動画モード（動画再生時に 16:9 フレームと ±10 秒スキップを表示；Linux と macOS ではプレーヤーの報告内容に依存）",
+    "ko": "동영상 모드 (동영상 재생 시 16:9 프레임 및 ±10초 건너뛰기; Linux 및 macOS 에서는 플레이어 보고 내용에 따라 다름)",
+    "id": "Mode video (bingkai 16:9 dan tombol lompat ±10 dtk saat video diputar; di Linux dan macOS bergantung pada laporan pemutar)",
+    "th": "โหมดวิดีโอ (กรอบ 16:9 และปุ่มข้าม ±10 วินาทีเมื่อเล่นวิดีโอ; บน Linux และ macOS ขึ้นอยู่กับข้อมูลที่เครื่องเล่นรายงาน)",
+    "uk": "Відеорежим (кадр 16:9 і кнопки ±10 с під час відео; на Linux і macOS залежить від даних програвача)",
+    "hi": "वीडियो मोड (वीडियो चलने पर 16:9 फ्रेम और ±10 सेकंड स्किप बटन; Linux और macOS पर प्लेयर की रिपोर्ट पर निर्भर)",
+    "cs": "Režim videa (rámeček 16:9 a tlačítka ±10 s při videu; na Linuxu a macOS záleží na tom, co hlásí přehrávač)",
+    "ar": "وضع الفيديو (إطار 16:9 وأزرار تخطي ±10 ثوانٍ عند تشغيل فيديو؛ على Linux و macOS يعتمد على ما يبلّغ عنه المشغّل)",
+    "fa": "حالت ویدیو (قاب 16:9 و دکمه‌های پرش ±10 ثانیه هنگام پخش ویدیو؛ در Linux و macOS به اطلاعاتی که پخش‌کننده گزارش می‌دهد بستگی دارد)",
+    "zh-Hant": "影片模式（播放影片時顯示 16:9 畫面與 ±10 秒快轉/倒轉；在 Linux 與 macOS 上取決於播放器回報的資訊）",
+  })) CATALOG[lang]["Video mode (16:9 frame and ±10s skip buttons when a video plays; on Linux and macOS depends on what the player reports)"] = label;
+  for (const [lang, label] of Object.entries({
+    "en": "a video is playing",
+    "tr": "bir video oynuyor",
+    "de": "ein Video läuft",
+    "fr": "une vidéo est en cours de lecture",
+    "es": "se reproduce un vídeo",
+    "it": "un video è in riproduzione",
+    "pt": "um vídeo está a reproduzir",
+    "pt-BR": "um vídeo está tocando",
+    "ro": "un videoclip rulează",
+    "nl": "er wordt een video afgespeeld",
+    "pl": "odtwarzane jest wideo",
+    "ru": "воспроизводится видео",
+    "el": "παίζει ένα βίντεο",
+    "vi": "đang phát video",
+    "zh": "正在播放视频",
+    "ja": "動画が再生中",
+    "ko": "동영상이 재생 중",
+    "id": "video sedang diputar",
+    "th": "กำลังเล่นวิดีโอ",
+    "uk": "відтворюється відео",
+    "hi": "एक वीडियो चल रहा है",
+    "cs": "přehrává se video",
+    "ar": "يتم تشغيل فيديو",
+    "fa": "ویدیو در حال پخش است",
+    "zh-Hant": "正在播放影片",
+  })) STRINGS[lang]["s.r.sn.c.video-playing"] = label;
+  for (const [lang, label] of Object.entries({
+    "en": "any app (or: VLC|Chrome)",
+    "tr": "herhangi bir uygulama (veya: VLC|Chrome)",
+    "de": "beliebige App (oder: VLC|Chrome)",
+    "fr": "toute application (ou : VLC|Chrome)",
+    "es": "cualquier app (o: VLC|Chrome)",
+    "it": "qualsiasi app (o: VLC|Chrome)",
+    "pt": "qualquer app (ou: VLC|Chrome)",
+    "pt-BR": "qualquer app (ou: VLC|Chrome)",
+    "ro": "orice aplicație (sau: VLC|Chrome)",
+    "nl": "elke app (of: VLC|Chrome)",
+    "pl": "dowolna aplikacja (lub: VLC|Chrome)",
+    "ru": "любое приложение (или: VLC|Chrome)",
+    "el": "οποιαδήποτε εφαρμογή (ή: VLC|Chrome)",
+    "vi": "mọi ứng dụng (hoặc: VLC|Chrome)",
+    "zh": "任意应用（或：VLC|Chrome）",
+    "ja": "すべてのアプリ（または: VLC|Chrome）",
+    "ko": "모든 앱 (또는: VLC|Chrome)",
+    "id": "aplikasi apa saja (atau: VLC|Chrome)",
+    "th": "แอปใดก็ได้ (หรือ: VLC|Chrome)",
+    "uk": "будь-яка програма (або: VLC|Chrome)",
+    "hi": "कोई भी ऐप (या: VLC|Chrome)",
+    "cs": "jakákoli aplikace (nebo: VLC|Chrome)",
+    "ar": "أي تطبيق (أو: VLC|Chrome)",
+    "fa": "هر برنامه (یا: VLC|Chrome)",
+    "zh-Hant": "任意應用程式（或：VLC|Chrome）",
+  })) STRINGS[lang]["s.r.videoMatch"] = label;
+  for (const [lang, label] of Object.entries({
+    "tr": "🎬 Video oynar → video sayfası",
+    "de": "🎬 Video läuft → Videoseite",
+    "fr": "🎬 Vidéo en lecture → page vidéo",
+    "es": "🎬 Vídeo en reproducción → página de vídeo",
+    "it": "🎬 Video in riproduzione → pagina video",
+    "pt": "🎬 Vídeo a reproduzir → página de vídeo",
+    "pt-BR": "🎬 Vídeo tocando → página de vídeo",
+    "ro": "🎬 Video rulează → pagina video",
+    "nl": "🎬 Video speelt → videopagina",
+    "pl": "🎬 Wideo gra → strona wideo",
+    "ru": "🎬 Идёт видео → страница видео",
+    "el": "🎬 Παίζει βίντεο → σελίδα βίντεο",
+    "vi": "🎬 Đang phát video → trang video",
+    "zh": "🎬 播放视频 → 视频页面",
+    "ja": "🎬 動画再生 → 動画ページ",
+    "ko": "🎬 동영상 재생 → 동영상 페이지",
+    "id": "🎬 Video diputar → halaman video",
+    "th": "🎬 เล่นวิดีโอ → หน้าวิดีโอ",
+    "uk": "🎬 Йде відео → сторінка відео",
+    "hi": "🎬 वीडियो चलता है → वीडियो पृष्ठ",
+    "cs": "🎬 Přehrává se video → stránka videa",
+    "ar": "🎬 تشغيل فيديو → صفحة الفيديو",
+    "fa": "🎬 پخش ویدیو → صفحه ویدیو",
+    "zh-Hant": "🎬 播放影片 → 影片頁面",
+  })) CATALOG[lang]["🎬 Video plays → video page"] = label;
   window.PhoneBoxI18n = Object.freeze({
     LANGUAGES,
     STRINGS,

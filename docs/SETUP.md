@@ -238,7 +238,8 @@ saved one. When the port is taken and the agent can't start to show its settings
   the `.dmg` holds `PhoneBox.app`: drag it to Applications (or `~/Applications`) and open it. It has no window; the settings
   are at http://127.0.0.1:8765. If you installed with `setup.sh`, that agent is already running and holds the port, so first quit it
   and run `launchctl unload ~/Library/LaunchAgents/net.oxog.phonebox.agent.plist` (otherwise opening the app only reopens its settings,
-  and the login job starts the old agent again). It is not notarized, so macOS blocks it the first time: open it once, then allow it in *System Settings › Privacy &
+  and the login job starts the old agent again). Then delete that `.plist` file: while it is there, the app's *Start at Login*
+  can't be turned on. Your settings and paired phones stay. It is not notarized, so macOS blocks it the first time: open it once, then allow it in *System Settings › Privacy &
   Security › Open Anyway* (right-click › Open works only up to macOS 14). The Accessibility permission is recorded per
   app, so allow PhoneBox there once more when you move between this app and an agent started from the zip or `setup.sh`.
 - **Scoop** (Windows), which can then put the app on the phone from *Settings › General › Install the phone app*:
@@ -248,6 +249,19 @@ saved one. When the port is taken and the agent can't start to show its settings
   scoop install main/adb phonebox/phonebox
   ```
 
+- **Homebrew** (macOS): the same `PhoneBox.app` as the `.dmg`, with adb for the phone:
+
+  ```bash
+  brew tap ersinkoc/phonebox https://github.com/ersinkoc/phonebox
+  brew install --cask ersinkoc/phonebox/phonebox android-platform-tools
+  ```
+
+  The full name `ersinkoc/phonebox/phonebox` trusts just this cask, which Homebrew 6 and later ask for a tap that
+  isn't Homebrew's own. The app is not notarized, so macOS still blocks its first start: open it once, then *Open Anyway* as for
+  the `.dmg`. It updates itself, so `brew upgrade` replaces it only when it is older than the latest release.
+  `brew uninstall --cask phonebox` quits it and removes the app and its *Start at Login*; `--zap` also removes the
+  settings in `~/Library/Application Support/PhoneBox`. A `brew upgrade` or `brew reinstall` of PhoneBox goes through
+  that uninstall too, so tick *Start at Login* in the menu bar again afterwards.
 - **Linux in a container on a QNAP NAS**: [QNAP.md](QNAP.md) runs the agent in Container Station, for a panel that
   stays on without the computer, paired over Wi-Fi.
 - **winget**: a package (`ersinkoc.PhoneBox`) is prepared in [`packaging/winget`](../packaging/winget) for
@@ -476,6 +490,8 @@ and saves the new address. It keeps a connection only when the phone at that add
 number; another device there is disconnected, and that address is not tried again. Only remembered phones are ever
 connected, only at an IP address on your network (or Tailscale), and adb's own pairing still decides whether the phone
 lets this computer in: a phone that refuses shows **Refused: pair again**.
+
+If `scrcpy` is installed on this computer, **Settings › Phone connection** also shows a **Mirror with scrcpy** button for each phone connected over ADB (using PhoneBox's own `adb`).
 
 Each remembered phone has its own switch and a choice of connection:
 

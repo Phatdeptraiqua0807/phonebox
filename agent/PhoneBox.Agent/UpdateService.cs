@@ -47,8 +47,19 @@ public sealed class UpdateService(ConfigStore cfg, AdbReverse adb, IHostApplicat
     public static volatile string? PlayAppVersion;
     private static volatile string? _appVersionPhone; // the phone AppVersion came from
 
+    // what each phone with the APK from GitHub reported last: one phone's version says nothing about the others (#2714)
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Version, DateTime At)> _phoneApps = new();
+    // a phone that was not here for this long no longer keeps the update offered
+    internal static readonly TimeSpan PhoneAppKept = TimeSpan.FromDays(1);
+    internal static void ForgetPhoneApps() => _phoneApps.Clear();
+
     internal static void AppReported(string version, string? phone, bool fromPlay)
     {
+        if (phone is not null)
+        {
+            if (fromPlay) _phoneApps.TryRemove(phone, out _);
+            else _phoneApps[phone] = (version, DateTime.UtcNow);
+        }
         if (!fromPlay)
         {
             _appVersionPhone = phone;
@@ -123,8 +134,19 @@ public sealed class UpdateService(ConfigStore cfg, AdbReverse adb, IHostApplicat
             _lastCheck, _state, _error, playVersion is not null);
     }
 
+    /// <summary>
+    /// Whether any phone here has an older app than the latest release, whichever phone spoke last. For the phones' own
+    /// notice (each decides by its own version) and for getting the APK ready; <see cref="Status"/> stays about the last
+    /// phone, and an install over ADB asks each phone itself.
+    /// </summary>
+    public bool AnyAppUpdate => Status().AppUpdate
+        || _latest is { Apk: not null } latest
+            && _phoneApps.Values.Any(p => Clock() - p.At < PhoneAppKept && Newer(latest.Version, p.Version));
+
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
+        _http.DefaultRequestHeaders.UserAgent.Clear(); // set again when it starts again after a failure (Supervised)
+        _http.DefaultRequestHeaders.Accept.Clear();
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("PhoneBox/" + AppPaths.Version);
         _http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         CleanupOldFiles();
@@ -149,7 +171,7 @@ public sealed class UpdateService(ConfigStore cfg, AdbReverse adb, IHostApplicat
             // an automatic agent update goes first: an APK download holds the same gate for minutes and must not
             // hold up the agent's own update when no phone is waiting on it (#1274)
             if (cfg.Get().Updates.Auto) await ApplyAsync(ct, automatic: true);
-            if (Status().AppUpdate) await PrefetchPhoneApkAsync(ct);
+            if (AnyAppUpdate) await PrefetchPhoneApkAsync(ct);
             await Task.Delay(TimeSpan.FromMinutes(1), ct);
         }
     }
@@ -225,8 +247,7 @@ public sealed class UpdateService(ConfigStore cfg, AdbReverse adb, IHostApplicat
             else if (s.AppUpdate && !automatic && !PhoneRetryPending)
             {
                 failed = true;
-                _error = "The phone app was not updated. "
-                    + (adb.UsbProblem ?? "Connect the phone over USB, or choose its Wi-Fi ADB address under Phone to use (a phone over Wi-Fi is used only when it is picked there), then try again.");
+                _error = NoAdbPhoneMessage(adb.UsbProblem, CanSelfUpdateOverWifi(s.AppVersion));
                 log.LogWarning("{Msg}", _error);
             }
             if (s.AgentUpdate && CanUpdateAgent && !(automatic && RunningInBundle && _bundleFailedVersion is { } failed1 && failed1 == _latest?.Version))
@@ -249,6 +270,33 @@ public sealed class UpdateService(ConfigStore cfg, AdbReverse adb, IHostApplicat
             if (_state != "restarting") _state = "idle";
             _gate.Release();
         }
+    }
+
+    /// <summary>First Android app release that includes the panel's own update bridge (<c>updateApp</c>, #1274).</summary>
+    internal const string MinWifiSelfUpdateAppVersion = "0.10.14";
+
+    /// <summary>
+    /// True when the latest release can be served over Wi-Fi (<see cref="WifiApk"/>) and the reported Android app is
+    /// new enough to have the <c>updateApp</c> bridge (0.10.14+). Older or unknown app versions still need USB / Wi-Fi ADB.
+    /// </summary>
+    internal bool CanSelfUpdateOverWifi(string? appVersion) =>
+        WifiApk && appVersion is { Length: > 0 } && !Newer(MinWifiSelfUpdateAppVersion, appVersion);
+
+    /// <summary>
+    /// Shown when the user clicks Update on this computer while no phone is attached over ADB. When the latest release
+    /// can be fetched by the phone itself over the paired link (<see cref="CanSelfUpdateOverWifi"/>), point to the
+    /// update notice on the phone in addition to USB and Wi-Fi ADB.
+    /// </summary>
+    internal static string NoAdbPhoneMessage(string? usbProblem, bool wifiApk)
+    {
+        if (!wifiApk)
+            return "The phone app was not updated. "
+                + (usbProblem ?? "Connect the phone over USB, or choose its Wi-Fi ADB address under Phone to use (a phone over Wi-Fi is used only when it is picked there), then try again.");
+        if (usbProblem is not null)
+            return $"The phone app was not updated from this computer. {usbProblem} "
+                + "To update over Wi-Fi without USB, tap the update notice on the phone, or pair Wi-Fi ADB and choose it under Settings › Phone connection › Phone to use.";
+        return "The phone app was not updated from this computer (no ADB connection). "
+            + "To update over Wi-Fi, tap the update notice on the phone, or connect the phone over USB / choose its Wi-Fi ADB address under Settings › Phone connection › Phone to use.";
     }
 
     /// <summary>

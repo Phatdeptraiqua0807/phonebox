@@ -195,16 +195,21 @@ public static class Lan
     /// <summary>Endpoints the phone may use over Wi-Fi. Settings, tests and pairing stay local-only.</summary>
     public static bool AllowedOverLan(PathString path) =>
         path == "/api/controls/spotify/state" || path.StartsWithSegments("/api/controls/spotify/action")
-        // Spotify library widget (#1283)
+        // Spotify library reads and optional web search; Program.cs checks that the search option is enabled.
         || path == "/api/controls/spotify/library"
+        || path == "/api/controls/spotify/open/search"
         || path == "/api/controls/plex/state" || path.StartsWithSegments("/api/controls/plex/action")
         || path == "/api/controls/state" || path == "/api/controls/levels" || path == "/api/controls/listen" || path.StartsWithSegments("/api/controls/running-apps") || path.StartsWithSegments("/api/controls/radio-logo") || path.StartsWithSegments("/api/controls/command") || path.StartsWithSegments("/api/controls/obs")
         || path.StartsWithSegments("/api/state") || path.StartsWithSegments("/api/config") || path.StartsWithSegments("/api/art")
-        || path.StartsWithSegments("/api/media") || path.StartsWithSegments("/api/volume") || path.StartsWithSegments("/api/quotas")
+        || (path.StartsWithSegments("/api/media") && path != "/api/media/setup-drivers") || path.StartsWithSegments("/api/volume") || path.StartsWithSegments("/api/quotas")
         || path.StartsWithSegments("/api/phone-webcam") || path == "/api/phone-mic" || path == "/api/phone-mic/mute" || path == "/api/phone-mic/noise-suppression"
-        || path == "/api/media/stream" || path == "/api/media/status"
         || path.StartsWithSegments("/api/screen-cast")
         || path == "/api/stocks" || path == "/api/stocks/minutes"
+        // opening a pushed entry's own page on the computer: a paired-phone action, checked per widget key
+        || path == "/api/open/push"
+        // opening a watchlist symbol's quote page on the computer: a paired-phone action; the address is
+        // one of two fixed pages for a code the widget's own watchlist already carries
+        || path == "/api/open/quote"
         || path == "/api/guba"
         // Home Assistant voice is a paired-phone action. The URL and token stay on this computer; recognized speech
         // is sent as free text to the local Agent and then to this user's Home Assistant conversation API. /api/ha/test
@@ -261,6 +266,10 @@ public static class Lan
         || path == "/api/jira" || path == "/api/jira/open"
         // the same two for a Task board with Linear as its source (never the key or an issue's address)
         || path == "/api/linear" || path == "/api/linear/open"
+        // the Task board widget with Todoist as its source: task titles, project names, due dates and priority for a widget
+        // of this phone (never the API token, Todoist IDs, descriptions or URLs), plus opt-in completion by opaque per-session
+        // handle and opt-in opening of Todoist or a displayed task on the PC
+        || path == "/api/todoist" || path == "/api/todoist/complete" || path == "/api/todoist/open"
         // the Gitea widget: the pull requests' repository, number, title, author and CI state (read-only; never the address
         // or the token)
         || path == "/api/gitea"

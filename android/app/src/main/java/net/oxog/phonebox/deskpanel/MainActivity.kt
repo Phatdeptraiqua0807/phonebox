@@ -25,6 +25,7 @@ import android.os.Bundle
 import android.os.Build
 import android.os.VibrationEffect
 import android.provider.AlarmClock
+import android.provider.Settings
 import android.os.Vibrator
 import android.text.format.DateFormat
 import android.util.Log
@@ -83,6 +84,7 @@ class MainActivity : Activity(), SensorEventListener {
         val panelAccessibility: Int,
     )
     private var fullscreenView: FullscreenView? = null
+    private var orientationMode: String? = null
     private val panelLanguageTag = Regex("auto|[a-z]{2}(-[A-Za-z]{2,4})?")
     // owner (GitHub's user and organization names) / repository
     private val gitHubRepo = Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}")
@@ -334,6 +336,9 @@ class MainActivity : Activity(), SensorEventListener {
     @Volatile private var standbyAgentDataAt = 0L   // elapsedRealtime of the agent's last answer, either transport
     @Volatile private var standbyUsbLink = false    // an enumerated USB data link proves that computer is running
     @Volatile private var standbyPlugged = true     // USB charge state: the "power" criterion, and probe timing
+    private var lastHandledUsbLink: Boolean? = null // last USB state handled for stream handoff, separate from polled state
+    private val usbUpgradeToken = Any()
+    private var wifiNetworkCallback: android.net.ConnectivityManager.NetworkCallback? = null
     @Volatile private var standbyHostAlive = true   // what standby acts on; reconciled by standbyTick
     @Volatile private var standbyFromAgent = false  // have we read display.standby from the agent yet?
     @Volatile private var standbyHostLocked = false // the agent says the computer's session is locked (Windows lock option)
@@ -447,7 +452,6 @@ class MainActivity : Activity(), SensorEventListener {
      */
     private fun standbyRegisterReceivers() {
         if (standbyPowerReceiver != null ||
-            standbyUsbReceiver != null ||
             standbyScreenReceiver != null) return
         val battery = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
@@ -458,17 +462,6 @@ class MainActivity : Activity(), SensorEventListener {
                 Log.i("PhoneBox", "power standby: USB charge -> $now")
                 standbyHandler.removeCallbacks(standbyTick)
                 standbyHandler.post(standbyTick)     // an edge is worth an immediate look, either way round
-            }
-        }
-        val usb = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                val up = intent?.getBooleanExtra("configured", false) == true ||
-                    intent?.getBooleanExtra("connected", false) == true
-                if (up == standbyUsbLink) return
-                standbyUsbLink = up
-                Log.i("PhoneBox", "power standby: USB data link -> $up")
-                standbyHandler.removeCallbacks(standbyTick)
-                standbyHandler.post(standbyTick)
             }
         }
         val screen = object : BroadcastReceiver() {
@@ -484,7 +477,6 @@ class MainActivity : Activity(), SensorEventListener {
         }
         standbyScreenReceiver = screen
         standbyPowerReceiver = battery
-        standbyUsbReceiver = usb
         // SCREEN_OFF ends the agent's wake window (see onReceive above), so the receiver needs both actions.
         val screenFilter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
@@ -492,22 +484,68 @@ class MainActivity : Activity(), SensorEventListener {
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(battery, IntentFilter(Intent.ACTION_BATTERY_CHANGED), Context.RECEIVER_NOT_EXPORTED)
-            registerReceiver(usb, IntentFilter("android.hardware.usb.action.USB_STATE"), Context.RECEIVER_NOT_EXPORTED)
             registerReceiver(screen, screenFilter, Context.RECEIVER_NOT_EXPORTED)
         } else {
             registerReceiver(battery, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-            registerReceiver(usb, IntentFilter("android.hardware.usb.action.USB_STATE"))
             registerReceiver(screen, screenFilter)
         }
         standbyPlugged = standbyPluggedFrom(registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)))
+    }
+
+    // Stream handoff follows the activity even when Power standby is disabled.
+    private fun registerUsbHandoff() {
+        val usb = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                val up = intent?.getBooleanExtra("configured", false) == true ||
+                    intent?.getBooleanExtra("connected", false) == true
+                handleUsbLinkChange(up)
+            }
+        }
+        val filter = IntentFilter("android.hardware.usb.action.USB_STATE")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(usb, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(usb, filter)
+        }
+        standbyUsbReceiver = usb
         standbyUsbLink = standbyReadUsbLink()
+        lastHandledUsbLink = standbyUsbLink
+    }
+
+    /** Handles USB plug/unplug transitions from either the broadcast receiver or standby polling. */
+    private fun handleUsbLinkChange(up: Boolean, fromPoll: Boolean = false) {
+        if (up == lastHandledUsbLink) return
+        lastHandledUsbLink = up
+        standbyUsbLink = up
+        standbyHandler.removeCallbacksAndMessages(usbUpgradeToken)
+        Log.i("PhoneBox", "power standby: USB data link -> $up")
+        if (!up) {
+            link.markUsbDisconnected()
+            if (stream.activeRoute != AgentLink.Route.WIFI) stream.reconnectNow()
+        } else {
+            val gen = link.currentUsbGeneration()
+            for (delayMs in longArrayOf(1500L, 4000L)) {
+                val probe = Runnable {
+                    if (destroyed || !standbyUsbLink || stream.activeRoute == AgentLink.Route.USB) return@Runnable
+                    Thread({
+                        if (!destroyed && standbyUsbLink && link.currentUsbGeneration() == gen && stream.activeRoute != AgentLink.Route.USB && link.isUsbReady(gen)) {
+                            if (link.currentUsbGeneration() == gen && stream.activeRoute != AgentLink.Route.USB) {
+                                Log.i("PhoneBox", "USB tunnel ready: upgrading stream from ${stream.activeRoute} to USB")
+                                stream.reconnectNow()
+                            }
+                        }
+                    }, "pb-usb-upgrade").apply { isDaemon = true }.start()
+                }
+                standbyHandler.postAtTime(probe, usbUpgradeToken, SystemClock.uptimeMillis() + delayMs)
+            }
+        }
+        if (fromPoll || standbyMode == "off") return
+        standbyHandler.removeCallbacks(standbyTick)
+        standbyHandler.post(standbyTick)
     }
 
     private fun standbyUnregisterReceivers() {
         standbyPowerReceiver?.let {
-            runCatching { unregisterReceiver(it) }
-        }
-        standbyUsbReceiver?.let {
             runCatching { unregisterReceiver(it) }
         }
         standbyScreenReceiver?.let {
@@ -515,7 +553,6 @@ class MainActivity : Activity(), SensorEventListener {
         }
 
         standbyPowerReceiver = null
-        standbyUsbReceiver = null
         standbyScreenReceiver = null
     }
 
@@ -580,7 +617,7 @@ class MainActivity : Activity(), SensorEventListener {
         override fun run() {
             if (standbyDestroyed || standbyMode == "off") return
 
-            standbyUsbLink = standbyReadUsbLink()
+            handleUsbLinkChange(standbyReadUsbLink(), fromPoll = true)
             standbyReconcile()
 
             if (!standbyHostAlive) standbyProbe()
@@ -706,11 +743,32 @@ class MainActivity : Activity(), SensorEventListener {
             report = { silent -> logStall(silent) })
         // while the agent can't be reached, the stream asks every second at first (a restart, #2441), then less and less
         // often, up to every 30 s (#1035): each attempt costs a connection, and the panel's own poll still notices the computer coming back
-        stream = AgentStream(link, retryMaxMs = PANEL_STREAM_RETRY_MAX_MS, quickRetries = PANEL_STREAM_QUICK_RETRIES) { event, data ->
+        stream = AgentStream(link, retryMaxMs = PANEL_STREAM_RETRY_MAX_MS, quickRetries = PANEL_STREAM_QUICK_RETRIES,
+            shouldRotateWifi = { standbyUsbLink || standbyUsbReceiver == null }) { event, data ->
             markHostAnswer()   // a beat on the live stream is proof of life too
             if (event == "media-demand") PhoneMediaController.onDemandJson(data)
             val js = "window.onAgentStream && window.onAgentStream(${JSONObject.quote(event)}, ${JSONObject.quote(data)})"
             runOnUiThread { if (!destroyed) web.evaluateJavascript(js, null) }
+        }
+
+        runCatching { registerUsbHandoff() }
+            .onFailure { Log.w("PhoneBox", "USB receiver unavailable; keeping Wi-Fi rotation", it) }
+
+        runCatching {
+            val cm = applicationContext.getSystemService(CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+            val req = android.net.NetworkRequest.Builder()
+                .addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                .build()
+            val cb = object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) {
+                    if (!destroyed && stream.activeRoute == null) {
+                        Log.i("PhoneBox", "Wi-Fi available: reconnecting stream")
+                        stream.reconnectNow()
+                    }
+                }
+            }
+            wifiNetworkCallback = cb
+            cm?.registerNetworkCallback(req, cb)
         }
 
         web = createPanelWebView() ?: run { showWebViewFailure(); return }
@@ -1503,7 +1561,8 @@ class MainActivity : Activity(), SensorEventListener {
         startGraphicsWatch()
         if (pinOnResume && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) pinAgain()
         standbyHandler.removeCallbacks(headsetCheck) // the page has the link again (syncBluetoothMic)
-        AppUpdate.onPanelResumed() // back from the installer's dialog (#1274)
+        AppUpdate.onPanelResumed(applicationContext) // back from the installer's dialog (#1274)
+        orientationMode?.let(::applyOrientation)
         if (standbyMode != "off") {
             standbyHandler.removeCallbacks(standbyTick)
             standbyHandler.post(standbyTick)
@@ -1614,10 +1673,18 @@ class MainActivity : Activity(), SensorEventListener {
         AppBadges.onChange = null
         standbyDestroyed = true
         standbyHandler.removeCallbacks(standbyTick)
+        standbyHandler.removeCallbacksAndMessages(usbUpgradeToken)
         standbyPowerReceiver?.let { runCatching { unregisterReceiver(it) } }
         standbyUsbReceiver?.let { runCatching { unregisterReceiver(it) } }
         standbyScreenReceiver?.let { runCatching { unregisterReceiver(it) } }
         standbyProbes.shutdownNow()
+        wifiNetworkCallback?.let { cb ->
+            runCatching {
+                val cm = applicationContext.getSystemService(CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+                cm?.unregisterNetworkCallback(cb)
+            }
+            wifiNetworkCallback = null
+        }
         if (otherPcsWatchLazy.isInitialized()) otherPcsWatch.close()
         fdChecks.shutdownNow()
         dictation.cancel(0)
@@ -2672,21 +2739,15 @@ class MainActivity : Activity(), SensorEventListener {
         fun wakePc(key: String, id: String): Boolean = ok(key) && link.wake(id)
 
         /**
-         * "landscape" (default), "portrait" or "auto" (follow the phone). The USER_ variants turn with the sensor only
-         * while the phone's own auto-rotate is on: a phone with rotation locked keeps its lock, and the setting is
-         * left as the owner set it (#1966).
+         * "landscape" (default), "portrait" or "auto" (follow the phone). When the phone's own auto-rotate is off,
+         * use fixed PORTRAIT / LANDSCAPE / UNSPECIFIED rather than the USER_* variants: some older OEM builds (such
+         * as Samsung Android 5.1) treat USER_* orientation requests as a reason to flip accelerometer_rotation back
+         * on (#1966, #2807).
          */
         @JavascriptInterface
         fun setOrientation(key: String, mode: String) {
             if (!ok(key)) return
-            runOnUiThread {
-                val want = when (mode) {
-                    "portrait" -> ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
-                    "auto" -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER
-                    else -> ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
-                }
-                if (requestedOrientation != want) requestedOrientation = want
-            }
+            runOnUiThread { applyOrientation(mode) }
         }
 
         /** Open an app's call screen when it rings while the panel is in front (Settings › Kiosk, #2112). */
@@ -2961,7 +3022,23 @@ class MainActivity : Activity(), SensorEventListener {
         fun fromPlay(key: String): Boolean = ok(key) && BuildConfig.FROM_PLAY
     }
 
+    internal fun applyOrientation(mode: String) {
+        orientationMode = mode
+        val autoRotate = try {
+            Settings.System.getInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) != 0
+        } catch (_: Throwable) {
+            false
+        }
+        val want = orientationFor(mode, autoRotate)
+        if (requestedOrientation != want) requestedOrientation = want
+    }
+
     companion object {
+        internal fun orientationFor(mode: String, autoRotate: Boolean): Int = when (mode) {
+            "portrait" -> if (autoRotate) ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            "auto" -> if (autoRotate) ActivityInfo.SCREEN_ORIENTATION_FULL_USER else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            else -> if (autoRotate) ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        }
         /** The panel is in front (resumed): an app's call screen may be opened over it ([CallScreen]). */
         @Volatile @JvmStatic var panelInFront = false
         private const val ASSET_HOST = "appassets.androidplatform.net"

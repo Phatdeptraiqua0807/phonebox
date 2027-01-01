@@ -97,7 +97,8 @@ public sealed partial class BatteryMonitor(ILogger<BatteryMonitor> log, ConfigSt
         if (individual) return _individualDevices;
 #else
         if (OperatingSystem.IsLinux() && LinuxReceiversEnabled() && _linuxDevices is { Count: > 0 } receivers)
-            return SortDevices(_devices.Concat(receivers));
+            // a gauge asks for the individual readings and finds its own by id, so both sources stay there
+            return SortDevices(individual ? [.. _devices, .. receivers] : MergeLinuxReadings(_devices, receivers));
 #endif
         return _devices;
     }
@@ -220,7 +221,8 @@ public sealed partial class BatteryMonitor(ILogger<BatteryMonitor> log, ConfigSt
                             if (enabled)
                             {
                                 _logitechDevices = logitech;
-                                _logitechKept = LogitechKeepRecent(logitech, _logitechSeen, Environment.TickCount64);
+                                _logitechKept = LogitechKeepRecent(logitech, _logitechSeen, Environment.TickCount64,
+                                    d => LogitechPlugged(d, LogitechInterfaces.Keys));
                             }
                             else { _logitechSeen.Clear(); _logitechDevices = _logitechKept = []; }
                             PublishWindowsDevices();
@@ -328,13 +330,14 @@ public sealed partial class BatteryMonitor(ILogger<BatteryMonitor> log, ConfigSt
         => list.OrderBy(d => d.Kind == "laptop" ? 1 : 0).ThenBy(d => d.Name).ToList();
 
     // The list and rules prefer one reading per model when a cable and receiver both answer.
-    // A gauge needs the selected source even when a different reading wins that merge.
+    // A gauge needs the selected source even when a different reading wins that merge. A device that sleeps stays in
+    // both, so that a gauge can be set to it (#2712).
     internal static (List<DeviceBattery> List, List<DeviceBattery> Individual) WindowsBatteryViews(
         IReadOnlyList<DeviceBattery> bluetooth, IEnumerable<DeviceBattery> usb, IReadOnlyList<DeviceBattery> kept)
     {
         var current = usb.ToList();
         var list = AddKept(MergeRazerIntoBluetooth(bluetooth, current), kept);
-        return (SortDevices(list), SortDevices(bluetooth.Concat(current)));
+        return (SortDevices(list), SortDevices(AddKept([.. bluetooth, .. current], kept)));
     }
 
 #if WINDOWS
@@ -399,6 +402,26 @@ public sealed partial class BatteryMonitor(ILogger<BatteryMonitor> log, ConfigSt
             return new DeviceBattery(name, d.Level, KindOf(d.Name), null)
                 .IdentifiedBy("bluetooth", (d.Address.Length > 0 ? d.Address : d.Id).ToUpperInvariant());
         }).ToList();
+    }
+
+    /// <summary>The UPower readings plus the Linux receiver readings, with the same device counted once: a receiver
+    /// the direct reader asked can also be the one UPower reports (#2025 follow-up). Neither reading carries a key
+    /// the other shares (the receiver names are fixed by model), so a receiver is dropped only while an unmatched
+    /// UPower reading with the same name and kind is still there to take its place: two receivers of one model
+    /// with one UPower row keep the second receiver's row.
+    /// </summary>
+    internal static List<DeviceBattery> MergeLinuxReadings(IReadOnlyList<DeviceBattery> upower, IReadOnlyList<DeviceBattery> receivers)
+    {
+        var unmatched = new List<DeviceBattery>(upower);
+        var merged = new List<DeviceBattery>(upower);
+        foreach (var receiver in receivers)
+        {
+            var match = unmatched.FindIndex(d => d.Kind == receiver.Kind
+                && string.Equals(d.Name, receiver.Name, StringComparison.OrdinalIgnoreCase));
+            if (match >= 0) unmatched.RemoveAt(match);
+            else merged.Add(receiver);
+        }
+        return merged;
     }
 
 #if WINDOWS

@@ -98,6 +98,16 @@
     }
     return { ...result, ...palette };
   }
+  // The corner of a key or a row that sits in the card's own corner, so that the gap between the two is as wide there as
+  // along the sides: the card's radius less the distance, but at least half of it. Further in than the radius it goes
+  // back to the usual corner of a control, which it has again at twice the radius.
+  function innerRadius(radius, distance) {
+    const usual = Math.min(radius, 12);
+    if (distance <= radius) return Math.max(radius - distance, radius / 2);
+    if (distance >= 2 * radius) return usual;
+    return radius / 2 + (usual - radius / 2) * (distance - radius) / radius;
+  }
+
   function widget(element, appearance = {}, own = {}) {
     own = own || {};
     scalePanelSheets();
@@ -117,6 +127,10 @@
       if (active) element.style.setProperty('--widget-' + key, appearance[key] + 'px');
       else element.style.removeProperty('--widget-' + key);
     }
+    if (appearance.radius != null && appearance.padding != null) {
+      const inner = innerRadius(appearance.radius, appearance.padding + (appearance.border === false ? 0 : 1));
+      element.style.setProperty('--widget-inner-radius', Math.round(inner * 10) / 10 + 'px');
+    } else element.style.removeProperty('--widget-inner-radius');
     for (const key of ['border', 'shadow']) {
       if (appearance[key] != null) element.dataset['widget' + key[0].toUpperCase() + key.slice(1)] = String(appearance[key]);
       else delete element.dataset['widget' + key[0].toUpperCase() + key.slice(1)];
@@ -144,10 +158,10 @@
     grid.style.gap = appearance.gap != null ? appearance.gap + 'px' : '';
     if (appearance.pagePadding != null) {
       // Use the cutout strip (#1940): the chosen padding without the safe-area insets; the 17 px floor for the page
-      // dots and the clearances for a sub-page's back button and the burn-in shift still apply.
+      // dots (none while they are hidden, #2893) and the clearances for a sub-page's back button and the burn-in shift still apply.
       const insets = !options.cutoutEdges;
-      const padding = (edge, min = 0) => `max(${appearance.pagePadding}px, ${min}px, ${insets ? `env(safe-area-inset-${edge}), ` : ''}var(--sub-clear-${edge}, 0px), var(--shift-clear-${edge}, var(--page-shift-margin, 0px)))`;
-      element.style.padding = [padding('top'), padding('right'), padding('bottom', 17), padding('left')].join(' ');
+      const padding = (edge, min = '0px') => `max(${appearance.pagePadding}px, ${min}, ${insets ? `env(safe-area-inset-${edge}), ` : ''}var(--sub-clear-${edge}, 0px), var(--shift-clear-${edge}, var(--page-shift-margin, 0px)))`;
+      element.style.padding = [padding('top'), padding('right'), padding('bottom', 'var(--dots-floor, 17px)'), padding('left')].join(' ');
     } else element.style.padding = '';
   }
   // A variable custom font's weights (Appearance › Font › Custom font, display.customFontWeights). The panel's CSS

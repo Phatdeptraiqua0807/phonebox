@@ -1,4 +1,4 @@
-import { $, API, BROWSER, D, setText, degText, pcDeg, cpuModel, curPage, pages, PANEL_HEADERS, PREVIEW, LOCALE, Q_STYLE, providerLogo, agentClock, ago, api, bridge, cfg, cfgVersion, configMark, configReadSince, localWriteStored, loadConfig, loadPanelPicture, ringSvg, noteFrameTouch, frameSwipe, online, wakeComputer, color, cssVar, rulesPaused, toggleRulesPause, fillIcon, fmtDur, fmtHM, fmtMem, fmtReset, gotoPageRef, gpuMem, gpusOf, h, en, haptic, icon, openSheet, paceInfo, pad, pairedPcs, quotaProviders, r1, shortDur, shortGpu, store, switchPc, t, tick, toast, transport, emo, labelled, rich, tp, tpv, quotaText, clockNow, wallNow, wallTime } from '../main.js';
+import { $, API, BROWSER, D, setText, degText, pcDeg, cpuModel, curPage, pages, PANEL_HEADERS, PREVIEW, LOCALE, Q_STYLE, providerLogo, agentClock, ago, api, openOnPc, bridge, cfg, cfgVersion, configMark, configReadSince, localWriteStored, loadConfig, loadPanelPicture, ringSvg, dualRingSvg, noteFrameTouch, frameSwipe, online, wakeComputer, color, cssVar, rulesPaused, toggleRulesPause, fillIcon, fmtDur, fmtHM, fmtMem, fmtReset, gotoPageRef, gpuMem, gpusOf, h, en, haptic, icon, idle, openSheet, paceInfo, pad, pairedPcs, quotaProviders, r1, shortDur, shortGpu, store, switchPc, t, tick, toast, transport, emo, labelled, rich, tp, tpv, quotaText, clockNow, wallNow, wallTime } from '../main.js';
 import { W } from '../registry.js';
 import { batteryStep, batteryTime } from './battery-pace.js';
 import { bindCpuDetails } from './basic.js';
@@ -35,7 +35,24 @@ const HTML_OBS_ACTS = 4;
 export const VALUE_GAP = 300;
 export const HTML_PRELUDE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark"><style>:root{color-scheme:dark}html,body{margin:0;height:100%;background:transparent;color:#eef2f6;font-family:Roboto,"Segoe UI",system-ui,sans-serif;overflow:hidden}</style>
-<script>(function(){var subs={},data={},pushBase=null,vals=Object.create(null),last=0,post=function(m){m.frame='__PB_FRAME__';parent.postMessage(m,'*')};window.phonebox={data:data,
+<script>(function(){var subs={},data={},pushBase=null,vals=Object.create(null),last=0,post=function(m,ports){m.frame='__PB_FRAME__';parent.postMessage(m,'*',ports||[])};
+var assets=Object.create(null);
+function asset(name){
+  if(typeof name!=='string')return Promise.resolve(null);
+  if(!assets[name])assets[name]=new Promise(function(resolve){
+    var ch=new MessageChannel();
+    ch.port1.onmessage=function(e){ch.port1.close();if(!e.data)delete assets[name];resolve(e.data?URL.createObjectURL(e.data):null)};
+    post({phonebox:'asset',name:name},[ch.port2]);
+  });
+  return assets[name];
+}
+document.addEventListener('DOMContentLoaded',function(){
+  document.querySelectorAll('img[data-pb-asset]').forEach(function(img){
+    var name=img.getAttribute('data-pb-asset');
+    asset(name).then(function(url){if(url&&img.getAttribute('data-pb-asset')===name)img.src=url});
+  });
+});
+window.phonebox={data:data,asset:asset,
 on:function(k,f){(subs[k]=subs[k]||[]).push(f);if(data[k]!==undefined)try{f(data[k])}catch(e){console.error(e)}},
 run:function(id,v){id=String(id);if(v===undefined||v===null)return post({phonebox:'run',id:id});v=Number(v);if(!isFinite(v))return;
 var now=performance.now(),q=vals[id]||(vals[id]={at:-1e9});q.v=v;q.asked=last=Math.max(performance.timeOrigin+now,last+0.001);if(q.timer)return;var wait=q.at+${VALUE_GAP}-now;
@@ -163,9 +180,66 @@ function pumpValue(id, st) {
     });
 }
 
+// The native proxies may bypass the HTTP cache. Keep a bounded, best-effort cache in the
+// panel, never in the sandbox. A frame can only ask for a name in its own saved manifest.
+let assetDb;
+function openAssetCache() {
+  if (!assetDb) assetDb = new Promise((resolve) => {
+    const db = indexedDB.open('phonebox-html-images', 1);
+    db.onupgradeneeded = () => db.result.createObjectStore('images');
+    db.onsuccess = () => resolve(db.result);
+    db.onblocked = db.onerror = () => resolve(null);
+  }).catch(() => null);
+  return assetDb;
+}
+
+async function cachedImage(path, image) {
+  const db = await openAssetCache();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    const tx = db.transaction('images', image ? 'readwrite' : 'readonly');
+    const store = tx.objectStore('images');
+    const read = store.get(path);
+    tx.onabort = () => resolve(null);
+    tx.oncomplete = () => resolve(read.result);
+    if (image) read.onsuccess = () => {
+      if (read.result) return;
+      const size = store.get('bytes');
+      size.onsuccess = () => {
+        let total = size.result || 0;
+        if (total + image.size > 32 * 1024 * 1024) { store.clear(); total = 0; }
+        store.put(image, path);
+        store.put(total + image.size, 'bytes');
+      };
+    };
+  }).catch(() => null);
+}
+
+async function htmlImage(path, signal) {
+  const cached = await cachedImage(path);
+  if (cached) return cached;
+  if (signal.aborted) return null;
+  const request = new AbortController();
+  const abort = () => request.abort();
+  signal.addEventListener('abort', abort);
+  const timer = setTimeout(abort, 15000);
+  let image;
+  try {
+    const res = await fetch(path, { headers: PANEL_HEADERS, signal: request.signal });
+    if (!res.ok) return null;
+    image = await res.blob();
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', abort);
+  }
+  if (!['image/png', 'image/webp'].includes(image.type) || !image.size || image.size > 512 * 1024) return null;
+  await cachedImage(path, image);
+  return image;
+}
+
 W.html = {
   needs: HTML_KINDS,
-  create(box, { o, page, attention }) {
+  create(box, { o, page, w, attention }) {
     if (o.transparent) box.classList.add('bare-html');
     const url = httpUrl(o.url);
     if (url) {
@@ -273,11 +347,21 @@ W.html = {
       sendSpectrum();
       sendObs();
     });
+    const images = new AbortController();
     let gone = false;
     const onMsg = (e) => {
       if (!e.data || (e.source !== frame.contentWindow && e.data.frame !== token)) return;
       const m = e.data;
       if (gone && !(m.phonebox === 'run' && 'value' in m)) return;
+      if (m.phonebox === 'asset' && e.source === frame.contentWindow && m.frame === token && e.ports[0]) {
+        const port = e.ports[0];
+        const id = typeof m.name === 'string' && o.assets && Object.prototype.hasOwnProperty.call(o.assets, m.name) && o.assets[m.name];
+        const reply = image => { port.postMessage(image); port.close(); };
+        if (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id)) return reply(null);
+        const path = API + '/widget/' + encodeURIComponent(page.id) + '/' + encodeURIComponent(w.id) + '/asset/' + id;
+        htmlImage(path, images.signal).then(reply, () => reply(null));
+        return;
+      }
       // The WindowProxy survives a reload. Seed the new listener before images finish loading.
       // A ready message may itself arrive after load, so don't roll back the load flag.
       if (m.phonebox === 'ready' && e.source === frame.contentWindow && m.frame === token && loaded) {
@@ -311,7 +395,7 @@ W.html = {
         else if (HTML_KINDS.includes(kind)) { if (kind === 'state') sendOnline(); send(kind); }
       },
       // a moment more for the value a removed frame sends as it unloads
-      destroy() { gone = true; clearTimeout(wakeTimer); unwatchSpectrum?.(); setTimeout(() => window.removeEventListener('message', onMsg), 1000); },
+      destroy() { gone = true; images.abort(); clearTimeout(wakeTimer); unwatchSpectrum?.(); setTimeout(() => window.removeEventListener('message', onMsg), 1000); },
     };
   },
 };
@@ -359,7 +443,7 @@ W.hadash = {
     // Home Assistant is asked only while the widget is on screen (not on a neighbouring page, a Smart Stack card that
     // isn't showing or with the app in the background); it catches up within a second of showing. A dashboard
     // already open stays loaded, so that going back to the page does not sign in and load it again.
-    const visible = () => box.isConnected && !document.hidden && pages[curPage] === page && !box.closest('.stack-item:not(.active)');
+    const visible = () => box.isConnected && !idle() && pages[curPage] === page && !box.closest('.stack-item:not(.active)');
     const check = async () => {
       if (gone) return;
       if (!visible() || Date.now() < due) { timer = setTimeout(check, 1000); return; }
@@ -617,7 +701,7 @@ const dcShareAct = async (action, pid) => {
 const dcLive = () => h('span', 'dcf-badge', t('w.discord.live'));
 // what the agent's soundboard codes mean (PlaySoundAsync); 'refused' shows Discord's own words instead
 const DC_SOUND_ERRORS = { off: 'w.discord.soundsControl', noCall: 'w.discord.soundsJoin', unknown: 'w.discord.failed', notConnected: 'panel.connecting' };
-const dcVisible = (box, page) => box.isConnected && !document.hidden && pages[curPage] === page && !box.closest('.stack-item:not(.active)');
+const dcVisible = (box, page) => box.isConnected && !idle() && pages[curPage] === page && !box.closest('.stack-item:not(.active)');
 // Tells the agent which servers' voice channels a widget shows (ids it listed), so it reads who is in them too
 // (DiscordMonitor.Watch). Called only while the widget is on screen: sent on a change and renewed every 10 s, well
 // within the 30 s the agent keeps a server, so a closed one (or a widget off screen) stops being read soon after.
@@ -2013,7 +2097,7 @@ W.discord = {
     // In a channel the widget asks every 500 ms so the speaking ring follows the voice (a local request, answered
     // from the agent's memory); otherwise every 2 s as before. Off screen (a neighbouring page, a Smart Stack card
     // that isn't showing, the app in the background) it doesn't ask at all, and catches up within 250 ms of showing.
-    const visible = () => box.isConnected && !document.hidden && pages[curPage] === page && !box.closest('.stack-item:not(.active)');
+    const visible = () => box.isConnected && !idle() && pages[curPage] === page && !box.closest('.stack-item:not(.active)');
     let next = 0, asking = false, shown = false;
     const poll = () => {
       const now = visible();
@@ -2690,6 +2774,10 @@ W.apps = {
 // A calendar's events in the time of day to show (wallTime), as `now` is there; an all-day event is a date already.
 const wallEvents = (cal) => (cal?.events || []).map((e) => (e.allDay ? e : { ...e, start: wallTime(e.start).getTime(), end: wallTime(e.end).getTime() }));
 
+// Tapping a calendar row (Agenda) or the title (Next up) opens that event's own page on the computer, by its
+// opaque id; the agent refuses an id that is no longer in its list, so a stale tap cannot open a different event.
+function openEvent(id) { openOnPc('/calendar/open?id=' + encodeURIComponent(id)).catch((e) => toast(e && e.message ? e.message : t('panel.pcNoAnswer'), 'err')); }
+
 // Upcoming events from the calendars set up in the agent (ICS feeds). Small: the current / next event; larger: a
 // list grouped by day, with the event that is happening now highlighted.
 W.agenda = {
@@ -2760,6 +2848,12 @@ W.agenda = {
           h('span', 'ag-when', isNow && showEndTime ? tpv('until {time}', { time: hm(e.end) })
             : showCountdown && e === next ? inMin(e.start) : ''));
         row.style.setProperty('--c', e.color);
+        // tapping a row opens the event's own page on the computer, by its opaque id, and only when this
+        // widget's option and the event's own canOpen both allow it
+        if (o.open === true && e.canOpen === true) {
+          row.classList.add('link');
+          row.onclick = () => { haptic(); openEvent(e.id); };
+        }
         if (isNow) row.style.setProperty('--p', Math.min(1, (now - e.start) / Math.max(1, e.end - e.start)));
         rows.push(row);
       }
@@ -2940,26 +3034,6 @@ function innerTone(colour, white) {
   const a = s * Math.min(tl, 1 - tl);
   const ch = (n) => Math.round(255 * (tl - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1)))).toString(16).padStart(2, '0');
   return `#${ch(0)}${ch(8)}${ch(4)}`;
-}
-
-// Concentric outer/inner rings with individual pace markers; SVG is rotated -90deg by CSS so 0 is 12 o'clock.
-function dualRingSvg(pct1, el1, col1, pct2, el2, col2) {
-  const layer = (r, pct, el, cls, style, t1, t2) => {
-    const c = 2 * Math.PI * r;
-    const off = c * (1 - Math.max(0, Math.min(100, pct)) / 100);
-    let tick = '';
-    if (el != null) {
-      const a = el * 2 * Math.PI;
-      const pt = (rad) => [50 + Math.cos(a) * rad, 50 + Math.sin(a) * rad].map((v) => v.toFixed(1));
-      const [x1, y1] = pt(t1), [x2, y2] = pt(t2);
-      const pts = `x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"`;
-      tick = `<line class="pace-outline" ${pts}/><line class="pace" ${pts}/>`;
-    }
-    return `<circle class="bg ${cls}" cx="50" cy="50" r="${r}"/>` +
-      `<circle class="fg ${cls}" cx="50" cy="50" r="${r}" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" style="${style}"/>${tick}`;
-  };
-  // Each pace marker stays on its own ring's track (stroke 7: outer 39.5-46.5, inner 27.5-34.5).
-  return `<svg viewBox="0 0 100 100">${layer(43, pct1, el1, 'qr-out', `stroke:${col1}`, 39.5, 47)}${layer(31, pct2, el2, 'qr-in', `stroke:${col2}`, 27.5, 35)}</svg>`;
 }
 
 W.quotaring = {
@@ -3277,6 +3351,15 @@ W.nextup = {
         key = k;
         box.classList.toggle('now', !!cur);
         track.hidden = !cur;
+        const openable = !!ev && o.open === true && ev.canOpen === true;
+        if (openable) {
+          title.classList.add('link');
+          title.onclick = () => { haptic(); openEvent(ev.id); };
+        } else {
+          // no event, or no opening here: the previous event's handler must not linger on the title
+          title.onclick = null;
+          title.classList.remove('link');
+        }
         if (!ev) {
           when.textContent = ''; meta.textContent = '';
           title.textContent = !cal ? t('w.loading') : cal.updated || evs.length ? t('w.noEvents') : tp('Add a calendar in Settings › General');
