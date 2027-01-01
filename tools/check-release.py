@@ -12,10 +12,11 @@ assert int(re.search(r'versionCode = (\d+)',gradle)[1])>0
 changelog=(root/'CHANGELOG.md').read_text(encoding='utf-8')
 assert re.search(r'^## '+re.escape(version)+r' — \d{4}-\d{2}-\d{2}$',changelog,re.M),'Missing dated release notes'
 widgets=widget_catalog.widgets()
+loader=(widget_catalog.FOLDERS.parent/'widget-loader.js').read_text(encoding='utf-8')
 for folder in sorted(p.parent for p in widget_catalog.FOLDERS.glob('*/widget.json')):
  index=(widget_catalog.FOLDERS.parent/'index.html').read_text(encoding='utf-8')
  main=(widget_catalog.FOLDERS.parent/'main.js').read_text(encoding='utf-8')
- assert f"import './widgets/{folder.name}/widget.js';" in main,f'{folder.name}/widget.js is not imported in main.js'
+ assert f"import './widgets/{folder.name}/widget.js';" in main or f"'./widgets/{folder.name}/widget.js'" in loader,f'{folder.name}/widget.js is not registered'
  assert not (folder/'widget.css').exists() or f'href="widgets/{folder.name}/widget.css"' in index,f'{folder.name}/widget.css is not linked in index.html'
 templates=json.loads((root/'agent/PhoneBox.Agent/templates.json').read_text(encoding='utf-8'))
 types={w['type'] for w in widgets}
