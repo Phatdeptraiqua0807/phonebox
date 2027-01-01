@@ -1,9 +1,6 @@
 name: build
 
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
   workflow_call:
 
@@ -11,8 +8,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: build-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   # A pull request that changes documentation only skips the long jobs (#2430). Everything else runs them: any other

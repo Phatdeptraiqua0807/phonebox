@@ -1,40 +1,27 @@
-name: Build & Release (Windows + Android)
+name: Windows + Android (manual)
 
-# Personal CI/CD release workflow for building PhoneBox completely on GitHub Actions
-# (zero local SDKs/JDK/Gradle needed on PC).
-#
-# How to trigger:
-#   1. GitHub -> Actions -> "Build & Release (Windows + Android)" -> Run workflow
-#   2. Or push a tag matching v* (e.g. git tag v0.13.5-custom && git push fork v0.13.5-custom)
-#
-# Optional APK signing secrets (keeps your existing phone install upgradable without uninstalling):
-#   - PHONEBOX_KEYSTORE_BASE64  (base64 of tools/apk-repack/phonebox-fluent.keystore)
-#   - PHONEBOX_STORE_PASSWORD   (phonebox-local-fluent-key)
-#   - PHONEBOX_KEY_ALIAS        (phonebox-fluent)
-#   - PHONEBOX_KEY_PASSWORD     (phonebox-local-fluent-key)
-# Without these secrets, Gradle automatically falls back to debug signing so the workflow still succeeds.
+# Run from GitHub Actions to check and package both apps on GitHub's runners.
+# Publishing requires release signing secrets in the fork's Actions settings:
+# PHONEBOX_KEYSTORE_BASE64, PHONEBOX_STORE_PASSWORD, PHONEBOX_KEY_ALIAS and PHONEBOX_KEY_PASSWORD.
 
 on:
   workflow_dispatch:
     inputs:
-      tag:
-        description: Release tag (leave blank to auto-generate v<version>-<date>-<sha>)
-        required: false
-        default: ""
-      draft:
-        description: Create as draft release
+      publish_release:
+        description: Create a GitHub Release after both builds pass
         type: boolean
         default: false
-      run_tests:
-        description: Run PC Agent unit tests before publishing
+      draft:
+        description: Keep the GitHub Release as a draft
         type: boolean
         default: true
-  push:
-    tags:
-      - "v*"
+      tag:
+        description: Release tag (blank generates a tag from version, build time and commit)
+        required: false
+        default: ""
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: fork-release-${{ github.ref }}
@@ -45,30 +32,34 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
-      version: ${{ steps.tag.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Validate release metadata
+        run: python3 tools/check-release.py
+
       - id: tag
-        name: Resolve release tag & version
+        name: Resolve build tag
+        env:
+          REQUESTED_TAG: ${{ inputs.tag }}
         run: |
-          ver=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' agent/PhoneBox.Agent/PhoneBox.Agent.csproj | head -n1)
-          if [ -z "$ver" ]; then ver="0.0.0"; fi
-
-          if [ "${{ github.event_name }}" = "push" ]; then
-            tag="${GITHUB_REF_NAME}"
-          elif [ -n "${{ inputs.tag }}" ]; then
-            tag="${{ inputs.tag }}"
-          else
-            short_sha=$(git rev-parse --short HEAD)
+          tag="$REQUESTED_TAG"
+          if [[ -z "$tag" ]]; then
+            ver=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' agent/PhoneBox.Agent/PhoneBox.Agent.csproj | head -n1)
             stamp=$(date -u +%Y%m%d-%H%M)
-            tag="v${ver}-${stamp}-${short_sha}"
+            tag="v${ver}-${stamp}-${GITHUB_SHA:0:7}"
           fi
-
-          echo "version=${ver}" >> "$GITHUB_OUTPUT"
-          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
-          echo "Resolved release tag: ${tag} (app version ${ver})"
+          if [[ ! "$tag" =~ ^v[0-9][a-zA-Z0-9._-]*$ ]] || ! git check-ref-format "refs/tags/$tag"; then
+            echo "::error::Use a version tag such as v0.13.11-fork.1."
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   windows-agent:
+    name: Windows x64
+    timeout-minutes: 35
     needs: meta
     runs-on: windows-latest
     steps:
@@ -87,8 +78,18 @@ jobs:
           restore-keys: nuget-win-
 
       - name: Run Agent unit tests
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_tests }}
-        run: dotnet test agent/PhoneBox.Agent.Tests/PhoneBox.Agent.Tests.csproj -f net10.0-windows10.0.19041.0 --nologo --verbosity minimal
+        run: >
+          dotnet test agent/PhoneBox.Agent.Tests/PhoneBox.Agent.Tests.csproj
+          -f net10.0-windows10.0.19041.0
+          --nologo --verbosity minimal --logger trx --results-directory test-results
+
+      - name: Upload Windows test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-test-report
+          path: test-results/*.trx
+          if-no-files-found: ignore
 
       - name: Publish PhoneBoxAgent (self-contained win-x64)
         run: >
@@ -109,12 +110,14 @@ jobs:
           -o out/agent/virtualcam
           --nologo
 
-      - name: Package Windows release zip
+      - name: Verify and package Windows executable
         shell: pwsh
         run: |
+          if (!(Test-Path out/agent/PhoneBoxAgent.exe -PathType Leaf)) { throw 'PhoneBoxAgent.exe was not produced.' }
           New-Item -ItemType Directory -Force dist | Out-Null
           $zip = "dist/PhoneBoxAgent-${{ needs.meta.outputs.tag }}-win-x64.zip"
           Compress-Archive -Path "out/agent/*" -DestinationPath $zip -Force
+          "Windows package: $(Split-Path $zip -Leaf)" >> $env:GITHUB_STEP_SUMMARY
           Get-Item $zip | Select-Object Name, @{N='SizeMB';E={[math]::Round($_.Length/1MB,2)}}
 
       - name: Upload Windows artifact
@@ -125,6 +128,8 @@ jobs:
           if-no-files-found: error
 
   android-apk:
+    name: Android
+    timeout-minutes: 35
     needs: meta
     runs-on: ubuntu-latest
     steps:
@@ -145,15 +150,46 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle.properties', 'android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-${{ runner.os }}-
 
-      - name: Prepare optional signing keystore
+      - name: Run Android lint and unit tests
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew lintGithubDebug testGithubDebugUnitTest --no-daemon --console=plain
+
+      - name: Upload Android check reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-check-reports
+          path: |
+            android/app/build/reports/lint-results-githubDebug.*
+            android/app/build/reports/tests/testGithubDebugUnitTest/
+          if-no-files-found: ignore
+
+      - name: Prepare APK signing
         id: sign
         env:
           KEYSTORE_B64: ${{ secrets.PHONEBOX_KEYSTORE_BASE64 }}
+          PHONEBOX_STORE_PASSWORD: ${{ secrets.PHONEBOX_STORE_PASSWORD }}
+          PHONEBOX_KEY_ALIAS: ${{ secrets.PHONEBOX_KEY_ALIAS }}
+          PHONEBOX_KEY_PASSWORD: ${{ secrets.PHONEBOX_KEY_PASSWORD }}
+          PUBLISH_RELEASE: ${{ inputs.publish_release }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            for name in PHONEBOX_STORE_PASSWORD PHONEBOX_KEY_ALIAS PHONEBOX_KEY_PASSWORD; do
+              if [ -z "${!name}" ]; then
+                echo "::error::Missing signing secret: $name"
+                exit 1
+              fi
+            done
+            umask 077
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
+            test -s "$RUNNER_TEMP/release.keystore"
             echo "signed=true" >> "$GITHUB_OUTPUT"
             echo "Using repository release keystore for APK signing."
+          elif [ "$PUBLISH_RELEASE" = "true" ]; then
+            echo "::error::PHONEBOX_KEYSTORE_BASE64 is required to publish an APK."
+            exit 1
           else
             echo "signed=false" >> "$GITHUB_OUTPUT"
             echo "::notice::PHONEBOX_KEYSTORE_BASE64 secret not set; building APK with debug signing fallback."
@@ -173,13 +209,16 @@ jobs:
           else
             unset PHONEBOX_STORE_FILE PHONEBOX_STORE_PASSWORD PHONEBOX_KEY_ALIAS PHONEBOX_KEY_PASSWORD
           fi
-          chmod +x gradlew
           ./gradlew assembleGithubRelease --no-daemon --console=plain
           mkdir -p ../dist
           apk=$(find app/build/outputs/apk/github/release -maxdepth 1 -name '*.apk' | head -n1)
           if [ -z "$apk" ]; then echo "::error::No release APK produced"; exit 1; fi
           cp "$apk" "../dist/PhoneBox-${{ needs.meta.outputs.tag }}.apk"
-          ls -lh ../dist/
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          apksigner=$(find "$sdk/build-tools" -name apksigner -type f | sort -V | tail -n1)
+          if [ -z "$apksigner" ]; then echo "::error::Android SDK apksigner was not found"; exit 1; fi
+          "$apksigner" verify --print-certs "$apk"
+          echo "Android package: PhoneBox-${{ needs.meta.outputs.tag }}.apk" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Clean up keystore
         if: always()
@@ -193,8 +232,12 @@ jobs:
           if-no-files-found: error
 
   publish-release:
+    name: Publish GitHub Release
+    if: inputs.publish_release
     needs: [meta, windows-agent, android-apk]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -211,19 +254,20 @@ jobs:
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - name: Create or update GitHub Release
+      - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.meta.outputs.tag }}
-          IS_DRAFT: ${{ github.event_name == 'workflow_dispatch' && inputs.draft }}
+          IS_DRAFT: ${{ inputs.draft }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
-          else
-            draft_flag=""
-            if [ "$IS_DRAFT" = "true" ]; then draft_flag="--draft"; fi
-            gh release create "$TAG" dist/* \
-              --title "PhoneBox ${TAG}" \
-              --generate-notes \
-              $draft_flag
+          flags=()
+          if [ "$IS_DRAFT" = "true" ]; then flags+=(--draft); fi
+          if git ls-remote --exit-code origin "refs/tags/$TAG" >/dev/null; then
+            target=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+            if [ "$target" != "$GITHUB_SHA" ]; then
+              echo "::error::Tag $TAG points to a different commit. Use a new tag."
+              exit 1
+            fi
           fi
+          gh release create "$TAG" dist/* \
+            --target "$GITHUB_SHA" --title "PhoneBox $TAG" --generate-notes "${flags[@]}"
